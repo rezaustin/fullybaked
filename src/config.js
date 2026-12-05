@@ -1,19 +1,26 @@
-// config.js — one config file per target app. JS (export default {...}, may hold functions) or JSON.
+// config.js — one config file per target app (web, iOS or Android). JS (export default {...}, may hold functions) or JSON.
 //
 // The full shape, with defaults, is documented in README.md#config. Everything is optional except a way to reach
-// the app: `url` (an app that is already running) or `boot` (a command the toolkit starts on a free port).
+// the app: `url` (an app that is already running) or `boot` (a command the toolkit starts on a free port) for the web,
+// or `platform` + `app` for a native app.
 
 import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 
 export const DEFAULTS = {
   name: "app",
+  platform: "web",           // "web" | "ios" (Simulator) | "android" (device or emulator)
+  app: null,                 // ios: { bundleId, app?: "path/to/App.app", device?: "iPhone 17" | udid }
+                             // android: { package, activity?, apk?: "app.apk", serial?, avd? }
+  textSizes: ["default", "largest"],  // mobile: Dynamic Type / font scale; "largest-standard" stops short of the accessibility sizes
+  minTarget: null,           // mobile: smallest comfortable tap target; default 44 pt (iOS) / 48 dp (Android)
   url: null,                 // reach a running app instead of booting one
   source: null,              // { git, ref } cloned into the cache, or { path } — becomes {repo}
   boot: null,                // { seed: [[...cmd]], cmd: [...], env: {}, cleanEnv: true, health: "/", portEnv: "PORT", timeoutMs: 15000 }
   avoidPorts: [],            // ports never to pick for a booted app (a live app on this machine, say)
   signIn: null,              // { url: "/signin?as=x", check: "js expr → truthy", wait: 1500 } or { steps: async page => {} }
   screens: { list: ["/"] },  // { list: [...] } | { discover: "js expr → array of paths or #hashes" } | { crawl: 20 }
+                             // mobile: { list: [{ name, open?: "myapp://deep/link", steps?: [{ tap: "Label" }, { type: "text" }, { back: true }, { wait: ms }] }] }
   waitMs: 500,               // after showing each screen
   viewports: [
     { name: "phone", w: 393, h: 852, mobile: true },
@@ -40,9 +47,12 @@ export async function loadConfig(file) {
   const raw = path.endsWith(".json") ? JSON.parse(readFileSync(path, "utf8")) : (await import(path)).default;
   const cfg = { ...DEFAULTS, ...raw };
   for (const k of ["routes", "headers", "lighthouse", "agent", "impeccable", "secrets"]) cfg[k] = { ...DEFAULTS[k], ...(raw[k] || {}) };
+  if (cfg.platform !== "web" && !raw.screens) cfg.screens = { list: [] };   // mobile: just the launch screen
   cfg.file = path;
   cfg.dir = dirname(path);
-  if (!cfg.url && !cfg.boot) throw new Error("config needs `url` or `boot`");
+  if (cfg.platform === "ios" && !cfg.app?.ios) throw new Error("platform ios needs app.ios: { bundleId } (or { app: path })");
+  if (cfg.platform === "android" && !cfg.app?.android?.package) throw new Error("platform android needs app.android: { package }");
+  if (cfg.platform === "web" && !cfg.url && !cfg.boot) throw new Error("config needs `url` or `boot`");
   return cfg;
 }
 

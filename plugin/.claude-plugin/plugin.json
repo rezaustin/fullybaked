@@ -1,7 +1,7 @@
 {
   "name": "rez-audit",
-  "version": "0.1.0",
-  "description": "Run rez-audit (axe-core, measured UX probes, layout, copy, impeccable, routes, headers, Lighthouse, agent review, toolset scout) against a web app and work from its report.",
+  "version": "0.2.0",
+  "description": "Run rez-audit on a web, iOS or Android app (accessibility, measured UX, layout at every text size, contrast, copy, design, routes, headers, performance, agent review, toolset scout) and work from its report; plus a mobile skill for what tools can't measure on a phone.",
   "author": { "name": "Rez Austin" },
   "repository": "https://github.com/rezaustin/rez-audit",
   "license": "MIT"

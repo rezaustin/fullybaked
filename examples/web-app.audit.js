@@ -1,4 +1,4 @@
-// __NAME__ — rez-audit config. Every key is optional except `url` or `boot`. README.md#config has the full list.
+// __NAME__ — rez-audit config for a web app. Every key is optional except `url` or `boot`. README.md#config has the full list.
 
 export default {
   name: "__NAME__",

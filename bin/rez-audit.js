@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// rez-audit — point it at a web app, get one report. See README.md.
+// rez-audit — point it at a web, iOS or Android app, get one report. See README.md.
 
 import { existsSync, readdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -8,6 +8,8 @@ import { audit, latestReport, ALL } from "../src/audit.js";
 import { scout } from "../src/scout.js";
 import { readRegistry, ensureNpmTools, binPath, ROOT } from "../src/tools.js";
 import { findChrome } from "../src/chrome.js";
+import { iosReady, findIdb } from "../src/mobile/ios.js";
+import { sdkTool } from "../src/mobile/android.js";
 
 const argv = process.argv.slice(2);
 const flags = Object.fromEntries(argv.filter(a => a.startsWith("--")).map(a => { const [k, ...v] = a.slice(2).split("="); return [k, v.length ? v.join("=") : true]; }));
@@ -16,7 +18,7 @@ const CMDS = ["run", "scout", "init", "tools", "install", "self-test", "help"];
 const cmd = CMDS.includes(pos[0]) ? pos.shift() : "run";
 const list = v => (typeof v === "string" ? v.split(",").filter(Boolean) : []);
 
-const HELP = `rez-audit — one audit for any web app
+const HELP = `rez-audit — one audit for web, iOS and Android apps
 
   rez-audit [run] <config>      run every layer, write audit-out/<name>/<time>/report.md (+ .json, shots/, copy.txt)
       --quick                   first theme only, no larger text, no Lighthouse
@@ -29,10 +31,10 @@ const HELP = `rez-audit — one audit for any web app
       --scout                   also re-rank the toolset (and --apply to act on it)
       --fail-on=fail|warn|never exit 1 threshold (default fail)
   rez-audit scout [config] [--apply]   re-check the toolset against GitHub/npm and the app's needs
-  rez-audit init <name> [url]          write <name>.audit.js, a starter config
+  rez-audit init <name> [url|ios|android]  write <name>.audit.js, a starter config for a web, iOS or Android app
   rez-audit tools                      the registry and what's installed
   rez-audit install                    install the pinned optional tools into the cache
-  rez-audit self-test                  run the toolkit's own tests (boots a fixture app with known defects)`;
+  rez-audit self-test                  run the toolkit's own tests (a fixture web app and planted mobile trees)`;
 
 const log = (...a) => console.log(...a);
 
@@ -49,15 +51,17 @@ try {
   if (cmd === "tools") {
     const reg = readRegistry();
     log(`Chrome: ${findChrome() || "not found (set CHROME)"}`);
+    log(`iOS Simulator: ${iosReady() ? "xcrun simctl" : "not available (needs Xcode on a Mac)"} · idb: ${findIdb() || "not found (brew install facebook/fb/idb-companion && pip3 install fb-idb)"}`);
+    log(`Android: adb ${sdkTool("adb") || "not found (Android SDK platform-tools; set ANDROID_HOME)"} · emulator ${sdkTool("emulator") || "not found"}`);
     for (const t of reg.tools) log(`${t.status.padEnd(9)} ${t.id.padEnd(20)} ${t.kind.padEnd(8)} ${t.need.padEnd(10)} ${t.version || ""}${t.kind === "bin" ? (binPath(t) ? "  installed" : "  not installed") : ""}`);
     process.exit(0);
   }
 
   if (cmd === "init") {
-    const name = pos[0] || "app", url = pos[1] || "http://localhost:3000";
+    const name = pos[0] || "app", kind = /^(ios|android)$/.test(pos[1] || "") ? pos[1] : "web", url = kind === "web" ? pos[1] || "http://localhost:3000" : "";
     const file = resolve(`${name}.audit.js`);
     if (existsSync(file)) throw new Error(`${file} exists`);
-    writeFileSync(file, readFileSync(join(ROOT, "examples/starter.audit.js"), "utf8").replace(/__NAME__/g, name).replace(/__URL__/g, url));
+    writeFileSync(file, readFileSync(join(ROOT, `examples/${kind}-app.audit.js`), "utf8").replace(/__NAME__/g, name).replace(/__URL__/g, url));
     log(`wrote ${file}\nedit it, then: rez-audit ${name}.audit.js`);
     process.exit(0);
   }
