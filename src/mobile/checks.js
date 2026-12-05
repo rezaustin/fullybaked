@@ -33,7 +33,8 @@ export function screenFindings(s, base = null) {
 
   // Tap targets and names (VoiceOver/TalkBack).
   for (const n of nodes.filter(n => n.interactive && n.enabled)) {
-    const { w, h } = n.frame, short = Math.min(w, h);
+    // `hit` is the area hit-testing proved reaches this control (web views report only its text's box).
+    const { w, h } = n.hit || n.frame, short = Math.min(w, h);
     // A link inside a run of text is exempt from the size rule (WCAG 2.5.8 inline exception).
     if (short < s.minTarget && !n.inlineLink && !big) {
       const sev = short < 24 ? "fail" : "warn";
@@ -58,7 +59,12 @@ export function screenFindings(s, base = null) {
   // Layout at the largest text size: off the screen, cut off, overlapping — compared with the default size.
   if (big) {
     for (const n of s.tree.nodes.filter(n => n.label && !n.inScroller && n.frame.w > 0 && n.frame.y < S.h)) {
-      if (n.frame.x + n.frame.w > S.w + 2 || n.frame.x < -2) add("mobile-layout", "fail", "off-screen-large-text", desc(n), `at the largest text size ${desc(n)} runs ${Math.round(Math.max(n.frame.x + n.frame.w - S.w, -n.frame.x))}${s.unit} off the screen`);
+      if (n.frame.x + n.frame.w > S.w + 2 || n.frame.x < -2) {
+        const row = s.tree.nodes.filter(o => o.role === n.role && Math.abs(o.frame.y - n.frame.y) < 3 && Math.abs(o.frame.h - n.frame.h) < 3);
+        const by = Math.round(Math.max(n.frame.x + n.frame.w - S.w, -n.frame.x));
+        if (row.length >= 3) add("mobile-layout", "info", "row-past-edge", `${n.role}@${Math.round(n.frame.y)}`, `a row of ${row.length} ${n.role.toLowerCase()}s runs past the edge at the largest text size (${desc(n)}, ${by}${s.unit}): fine if it scrolls sideways and shows that it does`);
+        else add("mobile-layout", "fail", "off-screen-large-text", desc(n), `at the largest text size ${desc(n)} runs ${by}${s.unit} off the screen`);
+      }
       if (/(…|\.\.\.)$/.test(n.label) && !(base?.tree.nodes || []).some(b => b.label === n.label)) add("mobile-layout", "warn", "truncated-large-text", desc(n), `cut off at the largest text size: "${n.label.slice(-40)}"`);
     }
     const texts = nodes.filter(n => n.text && n.label);
@@ -76,7 +82,8 @@ export function screenFindings(s, base = null) {
 
   // Contrast, measured from the screenshot under each piece of text.
   // Text elements only: a control's box also holds its icon and chevron, which would be measured instead of the words.
-  if (s.img && s.px) for (const n of nodes.filter(n => n.text && n.label && n.frame.h >= 8 && n.frame.w >= 8)) {
+  const covered = n => nodes.some(o => o !== n && o.interactive && inter(o.frame, n.frame) > 0.15 * n.frame.w * n.frame.h && !contains(o.frame, n.frame) && !contains(n.frame, o.frame));
+  if (s.img && s.px) for (const n of nodes.filter(n => n.text && n.label && n.frame.h >= 8 && n.frame.w >= 8 && !covered(n))) {
     const r = boxContrast(s.img, { x: n.frame.x * s.px, y: n.frame.y * s.px, w: n.frame.w * s.px, h: n.frame.h * s.px });
     if (!r || r.ratio == null) continue;
     const large = n.heading || (n.frame.h >= 28 && n.frame.h < 48 && !n.label.includes("\n"));   // one line of ~18pt+ text, roughly

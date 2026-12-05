@@ -36,6 +36,26 @@ async def main(udid, w, h, step):
                     continue
                 seen.add(key)
                 found.append(e)
+
+        # A web view reports a link's or button's frame as its text, not the box people tap (an icon above the word,
+        # padding around it). For small controls, hit-test around the frame: points that still land on the same
+        # control are part of its real target. The result is `hitFrame`, what a finger actually reaches.
+        def actionable(e):
+            t = e.get("traits") or []
+            return "Button" in t or "Link" in t or e.get("type") in ("Button", "Link")
+        async def grow(e):
+            f = e["frame"]; x0, y0, x1, y1 = f["x"], f["y"], f["x"] + f["width"], f["y"] + f["height"]
+            cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+            probes = [(cx, y0 - d) for d in (6, 12, 18, 24)] + [(cx, y1 + d) for d in (6, 12, 18, 24)] + [(x0 - d, cy) for d in (6, 12, 18)] + [(x1 + d, cy) for d in (6, 12, 18)]
+            probes = [(px, py) for px, py in probes if 0 <= px < w and 0 <= py < h]
+            hits = await asyncio.gather(*(at(round(px), round(py)) for px, py in probes))
+            for (px, py), r in zip(probes, hits):
+                if r and r.get("AXLabel") == e.get("AXLabel") and r.get("type") == e.get("type"):
+                    x0, y0, x1, y1 = min(x0, px), min(y0, py), max(x1, px), max(y1, py)
+            if (x1 - x0, y1 - y0) != (f["width"], f["height"]):
+                e["hitFrame"] = {"x": x0, "y": y0, "width": x1 - x0, "height": y1 - y0}
+        small = [e for e in found if actionable(e) and min((e.get("frame") or {}).get("width", 0), (e.get("frame") or {}).get("height", 0)) < 44]
+        await asyncio.gather(*(grow(e) for e in small))
     print(json.dumps(found))
 
 
