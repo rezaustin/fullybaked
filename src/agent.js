@@ -55,10 +55,18 @@ const SCHEMA = {
   },
 };
 
+/** The schema; with the owner's taste configured, every screen's score must include it. */
+export function schemaFor(taste = []) {
+  if (!taste.length) return SCHEMA;
+  const s = structuredClone(SCHEMA);
+  s.properties.scores.items.required.push("taste");
+  return s;
+}
+
 /** The claude -p arguments: a bare, tool-less, structured run; the message (text and shots) comes on stdin. */
 export function claudeArgs(claude, a) {
   return [claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-    "--json-schema", JSON.stringify(SCHEMA),
+    "--json-schema", JSON.stringify(schemaFor(a.taste || [])),
     "--model", a.model, "--effort", a.effort, ...(a.fallbackModel && a.fallbackModel !== a.model ? ["--fallback-model", a.fallbackModel] : []),
     "--max-budget-usd", String(a.budgetUsd),
     "--tools", "",
@@ -150,7 +158,7 @@ Everything is in this message: no files to read.
 - <copy>: every word on those screens
 - <findings>: what the automated checks already found there
 - <guide>: how to review${docs.length ? `\n- <docs>: the app's own standards; they win over the guide` : ""}
-${taste.length ? `The owner's taste, which every screen is judged against:\n${taste.map(t => "- " + t).join("\n")}\n` : ""}Review only these screens: ${review.join(", ")}. Look at every shot and read <copy> end to end. findings.md includes timed task walkthroughs (flows) if the app has them: where a job takes too many taps, say the shorter path.
+${taste.length ? `The owner's taste, which every screen is judged against:\n${taste.map(t => "- " + t).join("\n")}\n` : ""}Review only these screens: ${review.join(", ")}. Look at every shot and read <copy> end to end. <findings> includes timed task walkthroughs (flows) if the app has them: where a job takes too many taps, say the shorter path.
 Return the JSON only:
 - findings: the problems a real user would feel, most important first, at most 12. kind "copy" for the reading pass (placeholder copy, contradictions, naming drift, dead-end empty states). Each: claim then concrete fix in ≤ 35 words; evidence = a shot file name or a verbatim quote of ≤ 12 words. Skip anything <findings> already lists.
 - falsePositives: <findings> lines that are wrong, and why.

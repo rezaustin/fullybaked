@@ -107,6 +107,13 @@ test("claude runs bare, tool-less, structured, on the configured model, with the
   expect(args).not.toContain("--bare");   // --bare needs an API key; the review runs on the user's Claude Code sign-in
 });
 
+test("the scorecard keeps a taste score, required when the owner's taste is configured", () => {
+  const req = a => JSON.parse(claudeArgs("claude", a).at(claudeArgs("claude", a).indexOf("--json-schema") + 1)).properties.scores.items.required;
+  expect(req(AGENT_DEFAULTS)).not.toContain("taste");
+  expect(req({ ...AGENT_DEFAULTS, taste: ["calm"] })).toContain("taste");
+  expect(req(AGENT_DEFAULTS)).not.toContain("taste");   // the shared schema isn't changed
+});
+
 test("one message: the text, then every shot as a JPEG block after its file name", () => {
   const shots = [{ out: "home-phone-light.jpg" }, { out: "home-desktop-light.jpg" }];
   const m = buildMessage("review this", shots, s => Buffer.from(s.out));
