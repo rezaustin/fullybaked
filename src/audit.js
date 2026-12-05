@@ -15,7 +15,7 @@ import { resolveSource, startTarget } from "./target.js";
 import { launch } from "./chrome.js";
 import { Check, finish, skip, errored, diff, identicalScreens } from "./findings.js";
 export { identicalScreens };
-import { readRegistry, tool, ensureNpmTools, npmPath, binPath, ROOT } from "./tools.js";
+import { readRegistry, tool, ensureNpmTools, ensureGitleaks, npmPath, binPath, ROOT } from "./tools.js";
 import { LAYOUT, COPY, HREFS, EXTERNAL, TEXT_SCALE } from "./page-scripts.js";
 import { writeReport } from "./report.js";
 import { agentReview } from "./agent.js";
@@ -95,11 +95,12 @@ export async function audit(cfg, opts = {}) {
     }
   }
 
-  // Secrets: gitleaks over the source, when installed.
+  // Secrets: gitleaks over the source (fetched into the cache on first use).
   if (want("secrets") && cfg.secrets?.scan !== false) {
     const c = mk("secrets", "Secrets in source (gitleaks)", "security");
-    const bin = binPath(tool(reg, "gitleaks"));
-    if (!bin) skip(c, "gitleaks not installed (brew install gitleaks)", cfg, log);
+    let bin = null, why = "";
+    if (repo) try { bin = await ensureGitleaks(reg, log); } catch (e) { why = e.message; }
+    if (repo && !bin) skip(c, `gitleaks unavailable: ${why}`, cfg, log);
     else if (!repo) skip(c, "no source", cfg, log);
     else {
       const rep = join(OUT, "gitleaks.json");

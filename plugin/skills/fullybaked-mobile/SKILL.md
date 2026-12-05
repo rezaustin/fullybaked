@@ -12,7 +12,7 @@ which findings came from which.
 ## 1. Set up and run
 
 - Toolkit: `$FULLYBAKED_HOME`, else `~/Workspace/fullybaked`, else clone `https://github.com/rezaustin/fullybaked`.
-- iOS: Xcode + a Simulator runtime, and idb (`brew install facebook/fb/idb-companion && pip3 install fb-idb`).
+- iOS: Xcode + a Simulator runtime. `fullybaked install` (or the first iOS audit) fetches idb into the cache.
   Build for the Simulator (`xcodebuild -scheme App -sdk iphonesimulator -derivedDataPath build`), or use an
   installed bundle id.
 - Android: platform-tools (`adb`) and a device with USB debugging, or an emulator image (fullybaked boots it
