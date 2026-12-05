@@ -5,15 +5,15 @@
 //   ux-ui-audit     probe-core on every state; heuristics, perception, LTR on the first theme; focus after real Tabs
 //   impeccable      `impeccable detect --cdp` on every screen × viewport (first theme)
 //   Lighthouse      the CLI against /, mobile and desktop, signed in
-//   screen-check    the app's own scripts/screen-check.js (it boots its own copy: same commit, same seed)
-//   make audit      the app's own report.json from scripts/audit.js (--make-audit=path), same commit
+//   layout script   optional: the app's own layout checker (--layout-script=path; prints "✗ screen · viewport · scale: problem")
+//   baseline audit  optional: a report.json from the app's existing audit script (--baseline=path), same commit
 // then rez-audit itself against a fresh instance of the same commit and seed. Every upstream signal becomes a unit (rule × element/thing ×
 // viewport); coverage = how many units rez-audit reports. False positives are judged the same way for everyone
 // (WCAG exemptions on the element — disabled, inert, aria-hidden, not rendered, off-screen; inline links for
 // target size; a name from placeholder/title; Lighthouse audits of the local server's transport). Duplicates are
 // items a person reads twice: the same unit again, or the same defect family on the same screen from two checks.
 //
-//   bun scripts/compare.js examples/rez-hub.audit.js --app-clone=/path/to/clone [--make-audit=report.json]
+//   bun scripts/compare.js my-app.audit.js [--layout-script=/clone/scripts/check.js] [--baseline=report.json]
 // Writes compare-out/<time>/comparison.md + .json.
 
 import { mkdirSync, writeFileSync, readFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -128,11 +128,11 @@ try {
   }
 } finally { try { page?.close(); } catch {} }
 
-// screen-check, the app's own script, from a clean clone (it boots its own copy on a free port).
-const clone = args["app-clone"] && resolve(args["app-clone"]);
-if (clone && existsSync(join(clone, "scripts/screen-check.js"))) {
-  const scT = tool_("screen-check", "the app's own scripts/screen-check.js (own copy, same commit)");
-  const r = sh([process.execPath, join(clone, "scripts/screen-check.js")], { cwd: clone, env: { ...process.env, SCREEN_PORT: String(await freePort(cfg.avoidPorts)) } });
+// The app's own layout script, from a clean clone (it boots its own copy on a free port).
+const ls = args["layout-script"] && resolve(args["layout-script"]);
+if (ls && existsSync(ls)) {
+  const scT = tool_("app layout script", "the app's own layout checker (own copy, same commit)");
+  const r = sh([process.execPath, ls], { cwd: resolve(ls, "../.."), env: { ...process.env, SCREEN_PORT: String(await freePort(cfg.avoidPorts)) } });
   for (const l of r.out.split("\n").filter(l => l.includes("✗"))) {
     const t = l.replace(/^\s*✗\s*/, ""), i = t.indexOf(": "), where = t.slice(0, i), msg = t.slice(i + 2);
     const [screen, size, scaleTxt] = where.split(" · ");
@@ -144,10 +144,10 @@ if (clone && existsSync(join(clone, "scripts/screen-check.js"))) {
   scT.note += r.code === 0 ? " — clean" : ` — ${scT.items.length} problems`;
 }
 
-// make audit's own report.
-if (args["make-audit"] && existsSync(args["make-audit"])) {
-  const mT = tool_("make audit (Rez Hub)", "scripts/audit.js report.json, same commit");
-  const j = JSON.parse(readFileSync(args["make-audit"], "utf8"));
+// The app's existing audit script's report.
+if (args.baseline && existsSync(args.baseline)) {
+  const mT = tool_("baseline audit script", "the app's existing audit report.json, same commit");
+  const j = JSON.parse(readFileSync(args.baseline, "utf8"));
   const HDR = [[/Content-Security-Policy/, "csp"], [/unsafe-inline/, "csp-unsafe"], [/frame-ancestors/, "framing"], [/nosniff/, "nosniff"], [/Referrer-Policy/, "referrer"], [/Strict-Transport/, "hsts"]];
   for (const c of j.checks) for (const f of c.findings) {
     const screens = (f.where || "").split(" · ")[0];

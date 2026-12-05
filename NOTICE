@@ -10,14 +10,11 @@ This repository contains code copied from, or derived from, the following works.
    Excerpted: vendor/ux-ui-audit/READING-PASS.md (sections of SKILL.md).
    Full licence text: vendor/ux-ui-audit/LICENSE.
 
-2. Rez Hub audit scripts — https://github.com/rezaustin/rez-hub (scripts/screen-check.js, scripts/audit.js,
-   scripts/audit-scout.js, audit/tools.json). Same owner; ported and generalised in src/.
-
-3. tokenx — https://github.com/johannschopplich/tokenx (v2.2.2)
+2. tokenx — https://github.com/johannschopplich/tokenx (v2.2.2)
    Copyright (c) 2023-PRESENT Johann Schopplich. MIT License.
    Copied verbatim: vendor/tokenx/index.js (dist/index.mjs). Full licence text: vendor/tokenx/LICENSE.
 
-4. vendor/agent-guide.md — a short review guide written for this toolkit, paraphrasing impeccable's audit and
+3. vendor/agent-guide.md — a short review guide written for this toolkit, paraphrasing impeccable's audit and
    critique references (Apache-2.0), Vercel's web interface guidelines (MIT) and ux-ui-audit's reading pass (MIT).
    No text copied verbatim.
 
@@ -26,4 +23,8 @@ Used as external tools, not copied (each keeps its own licence):
    Lighthouse (Apache-2.0) — installed at a pinned version into ~/.cache/rez-audit and run as a CLI.
    impeccable (Apache-2.0) — the user's installed skill binary, run as a CLI.
    gitleaks (MIT) — run as a CLI when installed.
+   idb (MIT, Meta) — fb-idb and idb_companion, installed by the user, run as a CLI and through its Python client
+     (src/mobile/idb-scan.py imports it; no idb code is copied).
+   Android SDK platform-tools (Apache-2.0) — adb and uiautomator, run as CLIs.
+   Xcode simctl (Apple) — run as a CLI.
    Vercel web-interface-guidelines (MIT) — fetched at run time for the agent review with agent.guides: "full", not stored in this repo.

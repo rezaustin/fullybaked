@@ -1,8 +1,8 @@
 {
   "name": "rez-audit",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "One audit for any web app: axe-core, measured UX probes, layout, copy, impeccable, routes, headers, Lighthouse, an optional agent review, and a scout that keeps the toolset current.",
+  "description": "One audit for web, iOS and Android apps: accessibility, measured UX, layout at every text size, contrast, copy, design anti-patterns, routes, headers, performance, an optional agent review, and a scout that keeps the toolset current.",
   "type": "module",
   "bin": { "rez-audit": "bin/rez-audit.js" },
   "scripts": {

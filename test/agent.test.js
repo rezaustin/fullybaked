@@ -21,6 +21,14 @@ test("first theme only, plus themes a finding names and text-scale shots", () =>
   expect(parseShot("my-screen-phone-light.png", vp)).toEqual({ file: "my-screen-phone-light.png", screen: "my-screen", viewport: "phone", variant: "light" });
 });
 
+test("mobile shots: screen-appearance-size, the first appearance at every text size", () => {
+  const m = ["home-light-default.png", "home-dark-default.png", "home-light-largest-standard.png", "my-screen-dark-largest.png", "my-screen-light-largest.png"];
+  expect(parseShot("home-light-largest-standard.png", ["default", "largest", "largest-standard"], themes)).toEqual({ file: "home-light-largest-standard.png", screen: "home", viewport: "largest-standard", variant: "light" });
+  const got = selectShots(m, { viewports: ["default", "largest", "largest-standard"], themes, mobile: true, findings: [{ where: "my-screen · largest text · dark", screens: ["my-screen"] }] }).map(s => s.file).sort();
+  expect(got).toEqual(["home-light-default.png", "home-light-largest-standard.png", "my-screen-dark-largest.png", "my-screen-light-largest.png"]);
+  expect(splitCopy("=== home ===\nHi\n")).toEqual({ home: "Hi\n" });
+});
+
 test("copy splits per screen", () => {
   expect(splitCopy("=== home\nHi\nThere\n=== rota\nX\n")).toEqual({ home: "Hi\nThere\n", rota: "X\n" });
 });

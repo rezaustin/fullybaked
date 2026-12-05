@@ -1,62 +1,90 @@
 # rez-audit
 
-One audit for any web app. Point it at an app (a URL, or a repo it boots for you on sample data), get one report:
-markdown for people, JSON for tools, screenshots of every screen, and an exit code for CI.
+One audit for web and mobile apps. Point it at a web app (a URL, or a repo it boots for you on sample data), an iOS
+app on the Simulator, or an Android app on a device or emulator, and get one report: markdown for people, JSON for
+tools, screenshots of every screen, and an exit code for CI.
 
-It combines the best parts of the tools we tried for Rez Hub into one Bun CLI with **no required dependencies** —
-Chrome is driven over the raw DevTools protocol, optional tools install themselves at pinned versions into
-`~/.cache/rez-audit`, and nothing is added to the app being audited.
+It combines the best open-source checkers into one Bun CLI with **no required dependencies**. Chrome is driven over
+the raw DevTools protocol; phones through Xcode's `simctl`, [idb](https://github.com/meta/idb) and `adb`; optional
+tools install themselves at pinned versions into `~/.cache/rez-audit`; nothing is added to the app being audited.
 
 ## Audit your own app in 3 commands
 
-You need [Bun](https://bun.sh) and Google Chrome.
+You need [Bun](https://bun.sh), plus Google Chrome for a web app, Xcode and idb for an iOS app, or `adb` for an
+Android app ([Setup](#setup)).
 
 ```
 git clone https://github.com/rezaustin/rez-audit && cd rez-audit
-bun bin/rez-audit.js init myapp https://your-app.example     # writes myapp.audit.js
+bun bin/rez-audit.js init myapp https://your-app.example     # or: init myapp ios / init myapp android
 bun bin/rez-audit.js myapp.audit.js --quick                   # about a minute for a small site
 ```
 
 The report is `audit-out/myapp/latest/report.md`. It also writes `report.json` and a screenshot of every screen.
 Drop `--quick` for every theme, larger text sizes and Lighthouse. To have rez-audit boot your app from its repo,
-sign in, or list screens, edit `myapp.audit.js` (see [Config](#config)). Exit code 1 means a `fail` finding, so the
-same command works as a CI gate.
+sign in, list screens, or (on a phone) reach screens by deep link and taps, edit `myapp.audit.js` (see
+[Config](#config)). Exit code 1 means a `fail` finding, so the same command works as a CI gate.
 
-The config Rez Hub uses, as a fuller example:
+More ways to run it:
 
 ```
-bun bin/rez-audit.js examples/rez-hub.audit.js          # the whole thing
-bun bin/rez-audit.js examples/rez-hub.audit.js --quick  # one theme, no larger text, no Lighthouse
-bun bin/rez-audit.js examples/rez-hub.audit.js --deep   # plus an agent review (spends Claude tokens)
+bun bin/rez-audit.js my-web-app.audit.js            # the whole thing
+bun bin/rez-audit.js my-ios-app.audit.js --quick    # one appearance, default text size only
+bun bin/rez-audit.js my-app.audit.js --deep         # plus an agent review (spends Claude tokens)
 ```
-
-Latest Rez Hub report: [`docs/rez-hub-sample-report.md`](docs/rez-hub-sample-report.md); screenshots, `report.json` and `copy.txt` in the [latest release](../../releases/latest). How it measures up against every upstream tool run on its own: [Compared with the upstream tools](#compared-with-the-upstream-tools).
 
 ## What it checks
+
+### Web apps
 
 | Layer | Check | What it finds | From |
 |---|---|---|---|
 | deterministic | `tests` | the app's own test suite, in a clean environment | config |
-| | `layout` | script errors, console errors, 5xx responses, sideways scroll, elements past the edge, text squeezed into a sliver — at every viewport × theme × text scale | Rez Hub screen-check |
-| | `axe` | WCAG 2.0–2.2 A/AA violations on every screen × viewport × theme | axe-core |
-| | `probes` | measured contrast (oklch-safe canvas parse), tap targets under 24px, controls with no accessible name, polluted names, competing primary buttons, placeholder-only labels, disabled submits, small text, emphasis inflation | ux-ui-audit |
+| | `layout` | script errors, console errors, 5xx responses, sideways scroll, elements past the edge, text squeezed into a sliver — at every viewport × theme × text scale | built in |
+| | `axe` | WCAG 2.0–2.2 A/AA violations and best practices on every screen × viewport × theme | axe-core |
+| | `probes` | measured contrast (oklch-safe), tap targets under 24px (crediting labels and `::after` hit areas), controls with no accessible name, polluted names, competing primary buttons, placeholder-only labels, disabled submits, small text, emphasis inflation | ux-ui-audit |
 | | `focus` | real Tab key presses, then the focused element's ring: missing indicator (2.4.7), ring contrast under 3:1 (1.4.11), focusable `div`s with no role | ux-ui-audit |
 | | `impeccable` | design anti-patterns on the rendered page (over the same CDP session) and in the source | impeccable |
-| | `routes` | every same-origin link seen plus routes found in source: 5xx, 404, slow, PDFs served as HTML; links to other sites that 404 | built in (linkinator's job) |
+| | `routes` | every visible same-origin link plus routes found in source: 5xx, 404, slow, PDFs served as HTML; links to other sites that 404; pages that answer HEAD differently from GET | built in |
 | | `headers` | CSP (and unsafe-inline without nonces), nosniff, referrer, framing, HSTS, Permissions-Policy, cookie HttpOnly/SameSite/Secure | built in |
 | | `secrets` | gitleaks over the source, when installed | gitleaks |
 | | `lighthouse` | performance, accessibility, best practices, SEO, attached to the same signed-in Chrome | Lighthouse |
 | reading pass | `copy` | leaked `undefined`/`NaN`/`[object Object]`, template leaks, lorem ipsum/TODO, doubled words, "1 items", ambiguous dates, clipped text, case drift, near-duplicate names across screens, dead-end empty states; every screen's words saved to `copy.txt` | ux-ui-audit LTR probe + built in |
-| agent | `agent-review` (`--deep`) | `claude -p` looks at shrunken screenshots and reads the screens' words against a condensed review guide (from impeccable, Vercel's interface guidelines and ux-ui-audit's reading pass) and the app's own design docs; only screens that changed since the last review; its findings join the report with evidence, plus a list of false positives ([cost](#agent-review-cost)) | Claude Code |
-| self-improving | `scout` (`--scout`, or weekly) | re-checks every tool's stars, last push, licence, npm downloads and latest version; searches GitHub per need, weighted by what the last report found; `--apply` bumps pins and lists candidates | Rez Hub audit-scout |
 
-Every finding is de-duplicated across screens, viewports and themes (`home, tasks · phone · light+dark`), carries a
-severity (**fail** · **warn** · **info**), a rule id, a screenshot link where it has one, and is marked 🆕 when it
-wasn't in the previous run; the report lists what was fixed since.
+### Mobile apps (iOS and Android)
+
+Every screen × light/dark × text size (default and the largest accessibility size). Native, cross-platform
+(React Native, Flutter, .NET MAUI) and web-view apps (Capacitor, Cordova, Ionic): on iOS, web content that idb's tree
+dump can't see is read by hit-testing the screen, the way VoiceOver reaches it.
+
+| Check | What it finds | Standard |
+|---|---|---|
+| `mobile-a11y` | controls with no accessible name (VoiceOver/TalkBack say only "button"), tap targets under 24×24 (fail) or under 44 pt / 48 dp (warn), fields named only by a hint, labels that read like file names (`ic_back`), unnamed images, look-alike controls, screens with no headings | WCAG 2.2 4.1.2, 2.5.8; Apple HIG; Material 3 |
+| `mobile-layout` | at the largest text size: text pushed off the screen, text cut off with "…", overlapping text, controls that drop out of reach | WCAG 1.4.4; Dynamic Type; Android font scale |
+| `mobile-contrast` | text contrast measured from the screenshot pixels under each text element, in light and dark | WCAG 1.4.3 |
+| `mobile-copy` | the reading pass on every label; every screen's words saved to `copy.txt` | built in |
+| `mobile-stability` | crashes and ANRs during the run, the app not running at the end, launch time (Android's own `TotalTime`) | Android vitals; Apple launch guidance |
+
+Screens are reached by launching, deep links and steps (`{ tap: "Label" }` by accessibility label, scrolling to find
+it; `{ type }`, `{ back }`, `{ wait }`). The run restores the device's appearance and text size when it ends.
+
+The [`rez-audit-mobile` skill](plugin/skills/rez-audit-mobile/SKILL.md) covers what no tool can measure on a phone
+(VoiceOver/TalkBack order and gestures, Reduce Motion, the keyboard covering fields, safe areas, rotation, offline,
+permission prompts, store-review rules), and how to read the mobile report.
+
+### Both
+
+| Layer | Check | What it finds |
+|---|---|---|
+| agent | `agent-review` (`--deep`) | `claude -p` looks at shrunken screenshots and reads the screens' words against a condensed review guide (from impeccable, Vercel's interface guidelines and ux-ui-audit's reading pass; the mobile checklist for apps) and the app's own design docs; only screens that changed since the last review; its findings join the report with evidence, plus a list of false positives ([cost](#agent-review-cost)) |
+| self-improving | `scout` (`--scout`, or weekly) | re-checks every tool's stars, last push, licence, npm downloads and latest version; searches GitHub per need, weighted by what the last report found; `--apply` bumps pins and lists candidates |
+
+Every finding is de-duplicated across screens, viewports, themes and text sizes (`home, tasks · phone · light+dark`),
+carries a severity (**fail** · **warn** · **info**), a rule id, a screenshot link where it has one, and is marked 🆕
+when it wasn't in the previous run; the report lists what was fixed since.
 
 ## Compared with the upstream tools
 
-Measured with [`scripts/compare.js`](scripts/compare.js) on a Rez Hub sample (commit `3dab874`, 26 screens × phone/desktop × light/dark, Dec 5 2026). Each upstream tool ran on its own, the way its docs say to use it: axe-core on every screen × viewport × theme, the five ux-ui-audit probes, impeccable's detector over CDP, the Lighthouse CLI signed in, Rez Hub's own `screen-check.js`, and `make audit`'s report from the same commit. rez-audit then ran on a fresh instance with the same commit and seed. A **unit** is one rule on one element (or one thing) at one viewport. **False positives** are judged the same way for every tool: the element is WCAG-exempt (disabled, inert, `aria-hidden`, not rendered, off-screen), an inline link (target-size exception), named by placeholder/title, or a Lighthouse audit of the local server's transport.
+Measured with [`scripts/compare.js`](scripts/compare.js) on a production single-page web app (26 screens × phone/desktop × light/dark, Dec 5 2026). Each upstream tool ran on its own, the way its docs say to use it: axe-core on every screen × viewport × theme, the five ux-ui-audit probes, impeccable's detector over CDP, the Lighthouse CLI signed in, the app's own layout script, and its existing audit script's report from the same commit. rez-audit then ran on a fresh instance with the same commit and seed. A **unit** is one rule on one element (or one thing) at one viewport. **False positives** are judged the same way for every tool: the element is WCAG-exempt (disabled, inert, `aria-hidden`, not rendered, off-screen), an inline link (target-size exception), named by placeholder/title, or a Lighthouse audit of the local server's transport.
 
 | Tool | Items reported | Distinct units | Repeats | False positives | Real units | Covered by rez-audit |
 |---|--:|--:|--:|--:|--:|--:|
@@ -64,33 +92,44 @@ Measured with [`scripts/compare.js`](scripts/compare.js) on a Rez Hub sample (co
 | ux-ui-audit probes | 2,706 | 713 | 1,993 | 116 | 703 | 702 (99.9%) |
 | impeccable detector | 75 | 12 | 63 | 0 | 12 | 12 (100%) |
 | Lighthouse | 10 | 10 | 0 | 0 | 10 | 10 (100%) |
-| screen-check | 0 | 0 | 0 | 0 | 0 | — (clean) |
-| `make audit` | 28 | 27 | 1 | 0 | 27 | 27 (100%) |
+| the app's layout script | 0 | 0 | 0 | 0 | 0 | — (clean) |
+| the app's audit script | 28 | 27 | 1 | 0 | 27 | 27 (100%) |
 | **All upstream together** | **2,828** | 764 | 2,063 | 116 | **754** | — |
 | **rez-audit** | **481** (160 fail/warn) | 756 | **0** across checks | **1**¹ | — | **753 / 754** |
 
-- **Superset:** 753 of 754 real upstream units. The one left is a row inside a collapsible group that the Hub remembers per browser: it was open in the upstream browser and shut in rez-audit's.²
-- **One sixth of the reading:** 481 items instead of 2,828, because repeats across screens, viewports and themes merge into one finding (`home, tasks · phone+desktop · light+dark`), lead lists group per screen, and the same defect from two engines becomes one finding (axe + probe on the same element → axe's finding with the probe's measurement as evidence; impeccable's low-contrast/tiny-text/skipped-heading fold into the matching axe or probe finding; probe overflow into layout's).
-- **False positives:** the 116 upstream ones are shown as `info` with the reason (`exempt: disabled`, `inline link: exempt`…), never as fail/warn. ¹ The one left was rendered in rez-audit's run and not in the upstream run (UI state), so it may be real.
-- **23 findings no upstream tool produced:** an external link that 404s (`nativity.rezaustin.com`, linked from home), layout past the right edge at 2× text on Reports, copy findings (plural templates, near-duplicate names, clipped text), cookie flags, and routes declared in source.
+- **Superset:** 753 of 754 real upstream units. The one left is a row inside a collapsible group the app remembers per browser: it was open in the upstream browser and shut in rez-audit's.²
+- **One sixth of the reading:** 481 items instead of 2,828, because repeats across screens, viewports and themes merge into one finding, lead lists group per screen, and the same defect from two engines becomes one finding (axe + probe on the same element → axe's finding with the probe's measurement as evidence; impeccable's low-contrast/tiny-text/skipped-heading fold into the matching axe or probe finding; probe overflow into layout's).
+- **False positives:** the 116 upstream ones are shown as `info` with the reason (`exempt: disabled`, `its label is the tap target`…), never as fail/warn. ¹ The one left was rendered in rez-audit's run and not in the upstream run (UI state), so it may be real.
+- **23 findings no upstream tool produced:** a link to another site that answered 404 to link checkers, a form running past the right edge at 2× text, copy findings (plural templates, near-duplicate names, clipped text), cookie flags, and routes declared in source.
 
-Full output: [`docs/comparison-rez-hub.md`](docs/comparison-rez-hub.md). The Rez Hub report: [`docs/rez-hub-sample-report.md`](docs/rez-hub-sample-report.md), with screenshots, `report.json` and `copy.txt` in the [latest release](../../releases/latest). Re-run it: `bun scripts/compare.js examples/rez-hub.audit.js --app-clone=<clean clone> --make-audit=<its audit-out/…/report.json>`.
+Re-run it on your own app: `bun scripts/compare.js my-app.audit.js [--layout-script=<clone>/scripts/check.js] [--baseline=<existing audit report.json>]`.
 
-² The measurement's own limits: tools that boot their own copy (`screen-check`, `make audit`) see the same commit and seed but not the same process, and seeded data shows the day's date, so the matcher treats "Friday, December 4" and "Saturday, December 5" as the same text.
+² The measurement's own limits: tools that boot their own copy see the same commit and seed but not the same process, and seeded data shows the day's date, so the matcher treats "Friday, December 4" and "Saturday, December 5" as the same text.
 
-### What rez-audit does that `make audit` doesn't
+### Mobile
 
-Any app from a config file (boot from git or a path, or a URL; sign-in; discovered, listed or crawled screens). Every ux-ui-audit probe signal, with focus rings measured after real Tab presses. A copy reading pass plus `copy.txt` for the agent. axe best-practice rules. Per-audit Lighthouse findings. Cookie flags, CSP `object-src`, Permissions-Policy. External link checking. gitleaks when installed. Layout at every theme too, with past-edge detection. Cross-engine merging and WCAG-exemption handling, so findings aren't counted twice or raised on disabled/hidden elements. New/fixed since the last run. Severity overrides and ignores per app. A scout that checks licences. A Claude Code plugin with `/audit`. A self-test against planted defects, and the comparison harness above.
+There's no single upstream tool to beat on phones: Apple's Accessibility Inspector and Google's Accessibility Scanner
+are interactive apps you point at one screen at a time. rez-audit runs their core checks (names, target sizes,
+contrast, text scaling) unattended on every screen × appearance × text size, adds layout-at-largest-text, copy,
+crashes and launch time, and reads web-view content on iOS that a plain tree dump misses. Checked against the stock
+Settings apps on iOS 27 and Android 17 and against a Capacitor app; `test/mobile.test.js` plants each defect and
+confirms it's caught without a device.
 
 ## Setup
 
-1. [Bun](https://bun.sh) ≥ 1.1 and Google Chrome (or set `CHROME=/path/to/chrome`).
+1. [Bun](https://bun.sh) ≥ 1.1.
 2. `git clone https://github.com/rezaustin/rez-audit && cd rez-audit && bun bin/rez-audit.js install`
    (installs axe-core and Lighthouse at the pinned versions into `~/.cache/rez-audit/npm`).
-3. Optional: the [impeccable](https://github.com/pbakaus/impeccable) skill at `~/.claude/skills/impeccable`
+3. For web apps: Google Chrome (or set `CHROME=/path/to/chrome`).
+4. For iOS apps: Xcode with a Simulator runtime, and idb:
+   `brew install facebook/fb/idb-companion && pip3 install fb-idb`.
+5. For Android apps: the Android SDK platform-tools (`adb`) and either a device with USB debugging or an emulator
+   image (rez-audit boots it headless if nothing is connected). `ANDROID_HOME` is honoured.
+6. Optional: the [impeccable](https://github.com/pbakaus/impeccable) skill at `~/.claude/skills/impeccable`
    (design check; skipped if absent), `brew install gitleaks` (secrets check), `gh auth login` (scout),
    Claude Code signed in (`--deep`).
-4. `bun test` — the self-test boots a fixture app with planted defects and checks each one is caught.
+7. `bun test` — the self-test boots a fixture web app with planted defects and runs the mobile checks on planted
+   trees and screenshots.
 
 No Node needed; everything runs under Bun.
 
@@ -100,7 +139,8 @@ No Node needed; everything runs under Bun.
 rez-audit [run] <config>        run every layer
     --quick                     first theme only, no larger text, no Lighthouse
     --deep                      plus the agent review
-    --only=axe,probes           just these checks   (tests layout axe probes focus copy impeccable routes headers secrets lighthouse)
+    --only=axe,probes           just these checks   (web: tests layout axe probes focus copy impeccable routes headers secrets lighthouse;
+                                                     mobile: mobile-a11y mobile-layout mobile-contrast mobile-copy mobile-stability)
     --skip=lighthouse           all but these
     --screens=home,tasks        just these screens
     --repo=/path                audit this source folder (a worktree, say) instead of the config's — read only
@@ -108,7 +148,7 @@ rez-audit [run] <config>        run every layer
     --scout [--apply]           also re-rank the toolset
     --fail-on=fail|warn|never   exit-code threshold (default fail)
 rez-audit scout [config] [--apply]
-rez-audit init <name> [url]     write a starter <name>.audit.js
+rez-audit init <name> [url|ios|android]   write a starter <name>.audit.js
 rez-audit tools                 the registry and what's installed
 rez-audit install               install the pinned tools
 rez-audit self-test
@@ -120,32 +160,39 @@ run itself broke.
 
 ## Config
 
-One file per app, `<name>.audit.js` (JS, so it can hold functions) or `.json`. Only `url` or `boot` is required.
-[`examples/rez-hub.audit.js`](examples/rez-hub.audit.js) is a full real one; `rez-audit init` writes a starter.
+One file per app, `<name>.audit.js` (JS, so it can hold functions) or `.json`. A web app needs `url` or `boot`; a
+mobile app needs `platform` and `app`. Examples: [`examples/web-app.audit.js`](examples/web-app.audit.js),
+[`examples/ios-app.audit.js`](examples/ios-app.audit.js), [`examples/android-app.audit.js`](examples/android-app.audit.js);
+`rez-audit init` writes a starter.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `name` | `"app"` | report title and output folder |
-| `url` | — | audit an app that's already running |
+| `platform` | `"web"` | `"web"`, `"ios"` (Simulator) or `"android"` (device or emulator) |
+| `app` | — | iOS: `{ ios: { bundleId, app: "path/App.app", device: "iPhone 17" } }`; Android: `{ android: { package, activity, apk, serial, avd } }` (all but the id optional) |
+| `url` | — | web: audit an app that's already running |
 | `source` | config folder | `{ git, ref }` (shallow clone kept fresh in the cache) or `{ path }`; becomes `{repo}` |
-| `boot` | — | `{ seed: [[cmd…]], cmd: […], env: {}, health: "/", cleanEnv: true, portEnv: "PORT", timeoutMs }` — runs in an empty temp folder (`{work}`) with only `PATH`/`HOME` unless `cleanEnv: false`, on a free port (`{port}`) |
+| `boot` | — | web: `{ seed: [[cmd…]], cmd: […], env: {}, health: "/", cleanEnv: true, portEnv: "PORT", timeoutMs }` — runs in an empty temp folder (`{work}`) with only `PATH`/`HOME` unless `cleanEnv: false`, on a free port (`{port}`) |
 | `avoidPorts` | `[]` | ports never picked for a booted app (live services on this machine) |
-| `signIn` | — | `{ url, check, wait }` or `{ steps: async (page, base) => {} }` |
-| `screens` | `{ list: ["/"] }` | `{ list }`, `{ discover: "js → paths or #hashes" }` or `{ crawl: N }` |
-| `screenRoot` | body | selector for the visible screen (layout and copy look only inside it) |
-| `viewports` | phone 393×852, desktop 1280×900 | `{ name, w, h, mobile, dpr }` |
-| `themes` | `["light", "dark"]` | `prefers-color-scheme` values |
-| `textScales` | `[1, 2]` | layout re-checked at each; `textScaleScript: s => "js"` for apps with their own text-size setting |
-| `focusTabs` | `4` | Tab presses per screen for the focus check |
+| `signIn` | — | web: `{ url, check, wait }` or `{ steps: async (page, base) => {} }` |
+| `screens` | web `{ list: ["/"] }`, mobile the launch screen | web: `{ list }`, `{ discover: "js → paths or #hashes" }` or `{ crawl: N }`; mobile: `{ list: [{ name, open: "myapp://link", steps: [{ tap: "Label" }, { type: "text" }, { back: true }, { wait: 500 }] }] }` |
+| `screenRoot` | body | web: selector for the visible screen (layout and copy look only inside it) |
+| `viewports` | phone 393×852, desktop 1280×900 | web: `{ name, w, h, mobile, dpr }` |
+| `themes` | `["light", "dark"]` | `prefers-color-scheme` on the web; the device appearance on mobile |
+| `textScales` | `[1, 2]` | web: layout re-checked at each; `textScaleScript: s => "js"` for apps with their own text-size setting |
+| `textSizes` | `["default", "largest"]` | mobile: Dynamic Type / font scale; `"largest-standard"` stops short of the accessibility sizes |
+| `minTarget` | 44 (iOS) / 48 (Android) | mobile: the comfortable tap-target size behind the `warn` |
+| `waitMs` | `500` | settle time after showing each screen |
+| `focusTabs` | `4` | web: Tab presses per screen for the focus check |
 | `tests` | — | `{ cmd, cwd, env }` |
-| `routes` | | `{ extra: [], fromSource: [{ file, pattern }], skip: "regex", infoStatus: [{ status, path }], external: true, externalMax: 60 }` — `external: false` stops the HEAD/GET check of links to other sites |
-| `headers` | | `{ urls: [] }` extra live URLs |
-| `impeccable` | | `{ source: ["public"] }` dirs for the static scan |
-| `lighthouse` | | `{ paths: ["/"], formFactors: ["mobile", "desktop"] }` |
+| `routes` | | web: `{ extra: [], fromSource: [{ file, pattern }], skip: "regex", infoStatus: [{ status, path }], external: true, externalMax: 60 }` |
+| `headers` | | web: `{ urls: [] }` extra live URLs |
+| `impeccable` | | web: `{ source: ["public"] }` dirs for the static scan |
+| `lighthouse` | | web: `{ paths: ["/"], formFactors: ["mobile", "desktop"] }` |
 | `agent` | | `{ context: "who uses it", docs: ["docs/design.md"] }`, plus `model` (`"sonnet"`), `effort` (`"medium"`), `fallbackModel`, `budgetUsd` (3), `maxInputTokens` (120000), `maxEdge` (1000), `themes` (`"first"` or `"all"`), `guides` (`"digest"` or `"full"`), `incremental` (true), `maxAgeDays` (30), `docMaxTokens` (6000) — see [Agent review cost](#agent-review-cost) |
 | `ignore` | `[]` | `[{ check, rule, where, text }]` regexes; matches become `info` (ignored) |
 | `severity` | `{}` | `{ "axe:region": "info" }` |
-| `ignoreConsole` | `[]` | regexes for console errors to ignore |
+| `ignoreConsole` | `[]` | web: regexes for console errors to ignore |
 | `needs` | `{}` | scout weight boosts, e.g. `{ mobile: 1 }` |
 | `scoutWeekly` | `false` | run the scout when the last one is a week old |
 
@@ -160,7 +207,7 @@ Placeholders in `boot`, `tests` and `source`: `{repo}` `{work}` `{port}` `{bun}`
   `--exclude-dynamic-system-prompt-sections`). On a machine with many connectors that is ~6.6k tokens of
   overhead per turn instead of ~53k. (`--bare` would be leaner still but needs an API key.)
 - **Sonnet at medium effort**, a `--max-budget-usd` cap, an optional `--fallback-model`.
-- **Fewer, smaller pictures.** The first theme of every screen and viewport; another theme only where a finding
+- **Fewer, smaller pictures.** The first theme of every screen and viewport (on iOS/Android, of every text size); another theme only where a finding
   names it; text-scale shots that show a problem. Shrunk to JPEG with the long edge at most 1000 px in the same
   headless Chrome (desktop 1280×900 is ~1,536 tokens, 1000×703 is ~938).
 - **Only what changed.** Each shot gets a 256-bit fingerprint and each screen's words a hash
@@ -175,7 +222,7 @@ Placeholders in `boot`, `tests` and `source`: `{repo}` `{work}` `{port}` `{bun}`
 - **Answers once.** `--json-schema` returns the review as JSON (at most 12 findings, terse); `review.md` is rendered
   from it. Each run appends tokens, cost and turns to `audit-out/<name>/agent-usage.jsonl` and the report's note.
 
-Measured on Rez Hub's Dec 5 run (26 screens × phone/desktop × light/dark, same inputs, measured with
+Measured on a 26-screen staff web app (26 screens × phone/desktop × light/dark; same inputs, measured with
 [ccusage](https://github.com/ccusage/ccusage)):
 
 | | before | after | repeat run, nothing changed |
@@ -188,16 +235,17 @@ Measured on Rez Hub's Dec 5 run (26 screens × phone/desktop × light/dark, same
 
 ## For agents (Claude Code)
 
-`plugin/` is a Claude Code plugin with a `rez-audit` skill and an `/audit` slash command. This repo is also a
-plugin marketplace:
+`plugin/` is a Claude Code plugin with two skills (`rez-audit` for running and reading any audit,
+`rez-audit-mobile` for phone apps and the manual checks tools can't do) and an `/audit` slash command. This repo is
+also a plugin marketplace:
 
 ```
 claude plugin marketplace add rezaustin/rez-audit
 claude plugin install rez-audit@rez-audit
 ```
 
-Then `/audit` (or `/audit examples/rez-hub.audit.js --quick`) runs it in the background and replies with the
-totals, what's new, and the five fixes to do first.
+Then `/audit` (or `/audit my-app.audit.js --quick`) runs it in the background and replies with the totals, what's
+new, and the five fixes to do first.
 
 ## The toolset re-evaluates itself
 
@@ -210,14 +258,17 @@ is a normal change: a check in `src/audit.js`, status `active`.
 
 ## Credits
 
-| Tool | Stars (Dec 4 2026) | Licence | How rez-audit uses it |
+| Tool | Stars (Dec 5 2026) | Licence | How rez-audit uses it |
 |---|--:|---|---|
 | [pbakaus/impeccable](https://github.com/pbakaus/impeccable) | 122k | Apache-2.0 | called (its detector binary) |
 | [microsoft/playwright](https://github.com/microsoft/playwright) | 102k | Apache-2.0 | candidate (not used; raw CDP instead) |
 | [ChromeDevTools/chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp) | 61k | Apache-2.0 | candidate |
+| [meta/idb](https://github.com/meta/idb) | 5k | MIT | called: the iOS Simulator's accessibility tree, taps, swipes |
+| [Android SDK platform-tools](https://developer.android.com/tools/releases/platform-tools) (adb, uiautomator) | — | Apache-2.0 | called: the Android tree, screenshots, dark theme, font scale, launch timing |
+| Xcode `simctl` | — | Apple | called: Simulator install, launch, links, screenshots, appearance, Dynamic Type |
 | [gitleaks/gitleaks](https://github.com/gitleaks/gitleaks) | 32k | MIT | called when installed |
 | [GoogleChrome/lighthouse](https://github.com/GoogleChrome/lighthouse) | 31k | Apache-2.0 | called (pinned 13.7.0) |
-| [mobile-dev-inc/Maestro](https://github.com/mobile-dev-inc/Maestro) | 17k | Apache-2.0 | candidate |
+| [mobile-dev-inc/Maestro](https://github.com/mobile-dev-inc/Maestro) | 17k | Apache-2.0 | candidate (scripted flows; needs Java) |
 | [webpro-nl/knip](https://github.com/webpro-nl/knip) | 13k | ISC | candidate |
 | [dequelabs/axe-core](https://github.com/dequelabs/axe-core) | 8k (119M npm/wk) | MPL-2.0 | injected unmodified (pinned 4.14.1) |
 | [harlan-zw/unlighthouse](https://github.com/harlan-zw/unlighthouse) | 5k | MIT | candidate |
@@ -226,7 +277,6 @@ is a normal change: a check in `src/audit.js`, status `active`.
 | [johannschopplich/tokenx](https://github.com/johannschopplich/tokenx) | 191 (2.3M npm/wk) | MIT | **vendored** (`vendor/tokenx`, 9 kB) for the agent review's token estimate |
 | [JustinBeckwith/linkinator](https://github.com/JustinBeckwith/linkinator) | 1.3k | MIT | retired: its external-link job is built into `routes` |
 | [uxbyissa/ux-ui-audit](https://github.com/uxbyissa/ux-ui-audit) | 7 | MIT | **five probe scripts vendored** + reading-pass guide ([NOTICE](NOTICE)) |
-| [rezaustin/rez-hub](https://github.com/rezaustin/rez-hub) `make audit` | — | — | screen-check, audit and scout ported and generalised |
 
 Code is copied only from permissive licences, with attribution in [NOTICE](NOTICE); everything else is called as an
 external tool.

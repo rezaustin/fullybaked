@@ -18,6 +18,7 @@ import { ROOT } from "./tools.js";
 import { selectShots, shrinkShots, splitCopy, hashText, changedScreens, findingsDigest, renderReview, fitBudget, estimateTokenCount, sliceByTokens } from "./agent-prep.js";
 
 const VERCEL = "https://raw.githubusercontent.com/vercel-labs/web-interface-guidelines/main/command.md";
+const slug = s => String(s).replace(/[^\w.-]+/g, "_");   // as src/mobile/run.js names shots
 const PROMPT_VERSION = 2;   // bump when the prompt or schema changes: invalidates the review cache
 
 export const AGENT_DEFAULTS = {
@@ -71,10 +72,13 @@ export async function agentReview({ OUT, cfg, repo, log }) {
 
   // Guides and the app's own docs, copied in so the agent needs no access to the repo.
   const imp = join(homedir(), ".claude/skills/impeccable");
+  const mobile = cfg.platform === "ios" || cfg.platform === "android";
   const guideFiles = [];
+  // Phones are judged against the mobile checklist (Apple HIG, Material 3, WCAG on mobile) in both modes.
+  if (mobile) { copyFileSync(join(ROOT, "plugin/skills/rez-audit-mobile/CHECKLIST.md"), join(AG, "mobile-checklist.md")); guideFiles.push("mobile-checklist.md"); }
   if (a.guides === "full") {
-    const guide = await fetch(VERCEL).then(r => (r.ok ? r.text() : ""), () => "");
-    if (guide) { writeFileSync(join(AG, "vercel-guidelines.md"), guide); guideFiles.push("vercel-guidelines.md"); }
+    const guide = mobile ? "" : await fetch(VERCEL).then(r => (r.ok ? r.text() : ""), () => "");
+    if (guide && !mobile) { writeFileSync(join(AG, "vercel-guidelines.md"), guide); guideFiles.push("vercel-guidelines.md"); }
     copyFileSync(join(ROOT, "vendor/ux-ui-audit/READING-PASS.md"), join(AG, "reading-pass.md")); guideFiles.push("reading-pass.md");
     for (const f of ["audit.md", "critique.md"]) if (existsSync(join(imp, "reference", f))) { copyFileSync(join(imp, "reference", f), join(AG, `impeccable-${f}`)); guideFiles.push(`impeccable-${f}`); }
   } else { copyFileSync(join(ROOT, "vendor/agent-guide.md"), join(AG, "guide.md")); guideFiles.push("guide.md"); }
@@ -90,8 +94,8 @@ export async function agentReview({ OUT, cfg, repo, log }) {
 
   // Shots: pick, shrink, fingerprint.
   const files = existsSync(join(OUT, "shots")) ? readdirSync(join(OUT, "shots")).filter(f => f.endsWith(".png")) : [];
-  const vps = (cfg.viewports || []).map(v => v.name), themes = cfg.themes || ["light"];
-  const picked = selectShots(files, { viewports: vps, themes, findings: allFindings, all: a.themes === "all" });
+  const vps = mobile ? (cfg.textSizes || ["default", "largest"]) : (cfg.viewports || []).map(v => v.name), themes = cfg.themes || ["light"];
+  const picked = selectShots(files, { viewports: vps, themes, findings: allFindings, all: a.themes === "all", mobile });
   let shots;
   try { shots = await shrinkShots(picked, { from: join(OUT, "shots"), to: SH, maxEdge: a.maxEdge }); }
   catch (e) { log(`! agent review skipped: ${e.message}`); return null; }
@@ -99,6 +103,7 @@ export async function agentReview({ OUT, cfg, repo, log }) {
 
   // What changed since the cached review.
   const copy = splitCopy(existsSync(join(OUT, "copy.txt")) ? readFileSync(join(OUT, "copy.txt"), "utf8") : "");
+  for (const k of Object.keys(copy)) copy[slug(k)] ??= copy[k];   // mobile shot names are slugged
   const now = {};
   for (const s of shots) (now[s.screen] ||= { img: {}, copy: hashText(copy[s.screen]) }).img[s.out] = s.hash;
   const cacheFile = join(dirname(OUT), "agent-cache.json");
@@ -127,7 +132,7 @@ export async function agentReview({ OUT, cfg, repo, log }) {
   write("findings.md", findingsDigest(report, review));
   write("copy.txt", review.map(s => `=== ${s}\n${copy[s] || ""}`).join(""));
 
-  const prompt = `You are auditing ${cfg.name}. ${cfg.agent?.context || ""}
+  const prompt = `You are auditing ${cfg.name}${mobile ? `, a${cfg.platform === "ios" ? "n iOS" : "n Android"} app` : ""}. ${cfg.agent?.context || ""}
 Files (all in ${AG}; read each once, don't list directories):
 - shots/: ${sel.map(s => s.out).join(", ")}
 - copy.txt: every word on those screens

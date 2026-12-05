@@ -1,13 +1,15 @@
 ---
 name: rez-audit
-description: Audit a web app end to end with rez-audit — WCAG 2.2 (axe-core), measured UX probes (contrast, tap targets, focus rings after real Tab presses, Fitts/competing primaries, placeholder-only labels), layout at phone/desktop × light/dark × larger text, a copy reading pass, impeccable design anti-patterns, routes/PDFs, security headers and cookies, Lighthouse, an optional claude -p review, and a scout that keeps the toolset current. Use when asked to audit, QA, review the UI/UX or accessibility of, or "check everything" on a web app, or before shipping UI changes; also for Rez Hub's `make audit`.
+description: Audit a web, iOS or Android app end to end with rez-audit — for the web, WCAG 2.2 (axe-core), measured UX probes (contrast, tap targets, focus rings after real Tab presses, competing primaries, placeholder-only labels), layout at phone/desktop × light/dark × larger text, impeccable design anti-patterns, routes, security headers and cookies, Lighthouse; for phones, what VoiceOver/TalkBack read, tap targets, contrast from screenshots, layout at the largest text size, crashes and launch time; for both, a copy reading pass, an optional claude -p review and a scout that keeps the toolset current. Use when asked to audit, QA, review the UI/UX or accessibility of, or "check everything" on an app or site, or before shipping UI changes. For phone apps, also follow the rez-audit-mobile skill.
 ---
 
 # rez-audit
 
 One command, one report: `bun <toolkit>/bin/rez-audit.js <app>.audit.js`. The toolkit lives at `$REZ_AUDIT_HOME`
-or `~/Workspace/rez-audit` (repo `rezaustin/rez-audit`). It needs Bun and Chrome; optional tools install themselves
-into `~/.cache/rez-audit`.
+or `~/Workspace/rez-audit` (repo `rezaustin/rez-audit`). It needs Bun, plus Chrome for web apps, Xcode + idb for
+iOS, or adb for Android; optional tools install themselves into `~/.cache/rez-audit`. `rez-audit tools` shows what's
+ready. For iOS and Android apps, the `rez-audit-mobile` skill has setup, how to read the mobile checks, and the
+manual pass.
 
 ## Run it
 
@@ -15,7 +17,7 @@ into `~/.cache/rez-audit`.
   Lighthouse) or `--only=axe,probes --screens=home,tasks`.
 - `--deep` adds the agent review (spends tokens): only when asked, or before a release.
 - `--repo=/path/to/worktree` audits a branch instead of the config's source. The source is only read.
-- `rez-audit scout [config] [--apply]` re-ranks the toolset; `rez-audit init <name> <url>` writes a starter config.
+- `rez-audit scout [config] [--apply]` re-ranks the toolset; `rez-audit init <name> <url|ios|android>` writes a starter config.
 - Exit 0 clean, 1 when anything is `fail` (or `warn` with `--fail-on=warn`), 2 when the run itself broke.
 
 ## Safety

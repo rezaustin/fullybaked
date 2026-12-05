@@ -1,4 +1,4 @@
-// audit.js — runs every layer against one target app and writes one report.
+// audit.js — runs every layer against one target app (web, iOS or Android) and writes one report.
 //
 //   deterministic  tests · layout · axe-core · probes (ux-ui-audit) · focus · copy · impeccable · routes · headers
 //                  · secrets · lighthouse
@@ -20,6 +20,7 @@ import { writeReport } from "./report.js";
 import { agentReview } from "./agent.js";
 import { scout } from "./scout.js";
 import { probeFindings } from "./probe-map.js";
+import { mobileRun } from "./mobile/run.js";
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const sh = (cmd, opts = {}) => { const r = Bun.spawnSync(cmd, { stdout: "pipe", stderr: "pipe", ...opts }); return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() }; };
@@ -38,6 +39,11 @@ const PROBE_FAMILY = { "contrast-1.4.3": "contrast", "target-size-2.5.8": "targe
 const ELID = `window.__rzEl = el => { if (!el || el.nodeType !== 1) return null; const p = []; for (let n = el; n && n.nodeType === 1 && n !== document.documentElement; n = n.parentElement) { let s = n.tagName.toLowerCase(); if (n.id) { p.unshift(s + "#" + n.id); break; } const sib = n.parentElement ? [...n.parentElement.children].filter(c => c.tagName === n.tagName) : []; if (sib.length > 1) s += ":" + (sib.indexOf(n) + 1); p.unshift(s); } return p.join(">"); };
 window.__rzQ = sel => { try { return document.querySelector(sel); } catch (e) { return null; } };
 window.__rzNamedWeakly = el => !!(el && (el.getAttribute("placeholder") || el.getAttribute("title")));
+window.__rzHit = (el, rule) => { if (!el) return ""; const lab = el.closest("label") || (el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]'));
+  if (/^name/.test(rule)) return lab && lab.textContent.trim() ? "named by its label: " + lab.textContent.trim().slice(0, 30) : "";
+  if (lab) { const r = lab.getBoundingClientRect(); if (r.width >= 24 && r.height >= 24) return "its label is the tap target (" + Math.round(r.width) + "×" + Math.round(r.height) + "px)"; }
+  for (const ps of ["::after", "::before"]) { const c = getComputedStyle(el, ps); if (c.content && c.content !== "none" && c.position === "absolute" && c.pointerEvents !== "none") { const w = parseFloat(c.width), h = parseFloat(c.height); if (w >= 24 && h >= 24) return "hit area extended by " + ps + " (" + Math.round(w) + "×" + Math.round(h) + "px)"; } }
+  return ""; };
 window.__rzState = el => { if (!el) return "missing"; if (el.closest("[inert]")) return "inert"; if (el.closest("[aria-hidden=true]")) return "aria-hidden"; if (el.matches(":disabled") || el.closest("[aria-disabled=true], fieldset:disabled")) return "disabled"; const r = el.getBoundingClientRect(); if (!r.width || !r.height) return "not rendered"; const cs = getComputedStyle(el); if (cs.visibility === "hidden" || cs.display === "none" || cs.opacity === "0") return "invisible"; if (r.right <= 0 || r.left >= innerWidth) return "off-screen"; return ""; }; true`;
 
 export const ALL = ["tests", "layout", "axe", "probes", "focus", "copy", "impeccable", "routes", "headers", "secrets", "lighthouse"];
@@ -96,13 +102,24 @@ export async function audit(cfg, opts = {}) {
     }
   }
 
+  // Native apps: the iOS Simulator or an Android device/emulator instead of a browser.
+  const MOBILE = cfg.platform === "ios" || cfg.platform === "android";
+  let mobileMeta = null;
+  if (MOBILE) {
+    const ids = ["mobile-a11y", "mobile-layout", "mobile-contrast", "mobile-copy", "mobile-stability"];
+    if (ids.some(want)) {
+      try { mobileMeta = await mobileRun({ ...cfg, only: opts.screens }, { want, mk, done, SHOTS, OUT, log, quick }); }
+      catch (e) { const c = mk("mobile", `${cfg.platform === "ios" ? "iOS Simulator" : "Android"} run`, "mobile"); c.add({ sev: "fail", text: e.message.split("\n")[0] }); errored(c, e, cfg, log); }
+    }
+  }
+
   // The browser layers.
   const BROWSER = ["layout", "axe", "probes", "focus", "copy", "impeccable", "routes", "headers", "lighthouse"];
   let target = null, page = null, scratch = null;
   const cleanup = () => { try { page?.close(); } catch {} try { target?.stop(); } catch {} if (scratch) try { rmSync(scratch, { recursive: true, force: true }); } catch {} };
   process.once("SIGINT", () => { cleanup(); process.exit(130); });
   let screensSeen = [];
-  if (BROWSER.some(want)) {
+  if (!MOBILE && BROWSER.some(want)) {
     try {
       ensureNpmTools(reg, log);
       target = await startTarget(cfg, { repo, log });
@@ -193,7 +210,7 @@ export async function audit(cfg, opts = {}) {
                 const fam = PROBE_FAMILY[p.rule];
                 let exempt = "", el = null;
                 if (p.selector && (fam || /^(target-size|contrast|name)/.test(p.rule))) {
-                  const st = await page.run(`(() => { const e = __rzQ(${JSON.stringify(p.selector)}); return { el: __rzEl(e), state: __rzState(e), weak: __rzNamedWeakly(e) }; })()`).catch(() => ({}));
+                  const st = await page.run(`(() => { const e = __rzQ(${JSON.stringify(p.selector)}); return { el: __rzEl(e), state: __rzState(e) || (/^(target-size|name)/.test(${JSON.stringify(p.rule)}) ? __rzHit(e, ${JSON.stringify(p.rule)}) : ""), weak: __rzNamedWeakly(e) }; })()`).catch(() => ({}));
                   el = st.el; exempt = st.state || "";
                   if (!exempt && p.rule === "name-4.1.2" && st.weak) exempt = "has a name from placeholder/title (weak, but a name)";
                 }
@@ -323,7 +340,11 @@ export async function audit(cfg, opts = {}) {
         await Promise.all(ext.map(async ([u, screen]) => {
           const get = m => fetch(u, { method: m, redirect: "follow", signal: AbortSignal.timeout(10000), headers: { "user-agent": "rez-audit link check" } });
           let r = await get("HEAD").catch(e => ({ status: 0, statusText: e.name }));
-          if ([0, 403, 405, 501].includes(r.status)) r = await get("GET").catch(e => ({ status: 0, statusText: e.name }));
+          if ([0, 403, 404, 405, 410, 501].includes(r.status)) {
+            const head = r.status; try { await r.body?.cancel?.(); } catch {}
+            r = await get("GET").catch(e => ({ status: 0, statusText: e.name }));
+            if ((head === 404 || head === 410) && r.status < 400 && r.status > 0) c.add({ sev: "info", rule: "head-mismatch", where: u, text: `HEAD says ${head} but GET works (${r.status}); link checkers and previews may call it broken (linked from ${screen})` });
+          }
           try { await r.body?.cancel?.(); } catch {}
           if (r.status === 404 || r.status === 410) c.add({ sev: "warn", rule: "external-404", where: u, text: `${r.status} (linked from ${screen})` });
           else if (r.status >= 500 || r.status === 0) c.add({ sev: "info", rule: "external-error", where: u, text: `${r.status || r.statusText} (linked from ${screen}; may be temporary)` });
@@ -407,7 +428,8 @@ export async function audit(cfg, opts = {}) {
   }
 
   const delta = diff(checks, prev);
-  const meta = { name: cfg.name, stamp, commit, screens: screensSeen.map(screenName), config: cfg.file, tool: `rez-audit ${JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version}`, viewports: cfg.viewports.map(v => v.name), themes: quick ? cfg.themes.slice(0, 1) : cfg.themes, textScales: quick ? [1] : cfg.textScales };
+  if (mobileMeta) screensSeen = mobileMeta.screens;
+  const meta = { name: cfg.name, stamp, commit, platform: cfg.platform || "web", ...(mobileMeta ? { device: mobileMeta.device } : {}), screens: mobileMeta ? mobileMeta.screens : screensSeen.map(screenName), config: cfg.file, tool: `rez-audit ${JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version}`, viewports: mobileMeta ? [mobileMeta.device] : cfg.viewports.map(v => v.name), themes: quick ? cfg.themes.slice(0, 1) : cfg.themes, textScales: mobileMeta ? mobileMeta.sizes : quick ? [1] : cfg.textScales };
   let review = null;
   if (opts.deep) { writeReport(OUT, meta, checks, delta); review = await agentReview({ OUT, cfg, repo, log }); if (review?.check) { checks.push(review.check); } }
   const result = writeReport(OUT, meta, checks, delta, review);

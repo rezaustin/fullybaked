@@ -76,10 +76,12 @@
     },
     {
       "id": "mobile",
-      "what": "Native/Capacitor store apps on simulators",
+      "what": "Native, cross-platform and web-view apps on the iOS Simulator and Android",
       "queries": [
-        "mobile ui testing ai agent",
-        "capacitor e2e testing"
+        "mobile accessibility testing",
+        "ios simulator accessibility audit",
+        "android accessibility scanner cli",
+        "mobile ui testing ai agent"
       ]
     },
     {
@@ -104,7 +106,7 @@
       "need": "layout",
       "status": "active",
       "kind": "builtin",
-      "why": "From Rez Hub's screen-check: script/console/server errors, sideways scroll, squeezed text, at every viewport × text scale"
+      "why": "Script/console/server errors, sideways scroll, squeezed text, at every viewport × text scale"
     },
     {
       "id": "axe-core",
@@ -181,6 +183,37 @@
       "why": "Secret scan of the source when installed (brew install gitleaks); skipped otherwise"
     },
     {
+      "id": "idb",
+      "need": "mobile",
+      "status": "active",
+      "kind": "bin",
+      "repo": "meta/idb",
+      "licence": "MIT",
+      "bin": "idb",
+      "platform": "ios",
+      "why": "The iOS Simulator's accessibility tree (what VoiceOver reads), taps and swipes; hit-testing reaches inside web views. brew install facebook/fb/idb-companion && pip3 install fb-idb"
+    },
+    {
+      "id": "simctl",
+      "need": "mobile",
+      "status": "active",
+      "kind": "bin",
+      "bin": "xcrun",
+      "licence": "Apple (Xcode)",
+      "platform": "ios",
+      "why": "Install, launch, deep links, screenshots, light/dark and Dynamic Type sizes on the iOS Simulator"
+    },
+    {
+      "id": "adb",
+      "need": "mobile",
+      "status": "active",
+      "kind": "bin",
+      "bin": "adb",
+      "licence": "Apache-2.0 (Android SDK platform-tools)",
+      "platform": "android",
+      "why": "Install, launch timing, deep links, screenshots, dark theme, font scale, crash log, and uiautomator's tree (what TalkBack reads)"
+    },
+    {
       "id": "agent-review",
       "need": "guidelines",
       "status": "optional",
@@ -214,7 +247,7 @@
       "status": "candidate",
       "kind": "bin",
       "repo": "mobile-dev-inc/Maestro",
-      "why": "Repeatable flows in store apps; needs Java 17 and a simulator"
+      "why": "Scripted flows across both platforms (YAML); rez-audit's own steps cover taps by label, typing and deep links without Java"
     },
     {
       "id": "knip",

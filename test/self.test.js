@@ -72,6 +72,11 @@ test("routes: 500 fails, 404 warns, a .pdf served as HTML warns", () => {
   expect(byCheck.routes.find(f => f.where === "/print/report.pdf").text).toMatch(/text\/html/);
 });
 
+test("a small checkbox inside a big label isn't a tap-target failure; links in hidden rows aren't checked", () => {
+  expect((byCheck.probes || []).some(f => /^target-size/.test(f.rule) && f.sev !== "info" && (f.screens || []).includes("good"))).toBe(false);
+  expect((byCheck.routes || []).some(f => (f.where || "").includes("/hidden-404"))).toBe(false);
+});
+
 test("headers: missing CSP fails", () => {
   expect(byCheck.headers.some(f => f.rule === "csp" && f.sev === "fail")).toBe(true);
 });

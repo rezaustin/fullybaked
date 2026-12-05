@@ -17,8 +17,8 @@ const bad = page("Broken", `
   <script>console.error("planted console error")</script>                       <!-- layout console-error -->
 `, ".tiny a{display:inline-block;width:14px;height:14px;overflow:hidden;font-size:10px;line-height:14px;margin:0} .nofocus:focus,.nofocus:focus-visible,.icon:focus,.icon:focus-visible{outline:none;box-shadow:none} *:focus{outline:none}");
 
-// A clean page: explicit focus ring with 3:1+ in both themes, so the result doesn't depend on the platform's default ring.
-const good = page("Fine", `<h1>All good</h1><p>Two items are due today.</p><p><a href="/" style="display:inline-block;padding:4px 0">Back to the dashboard</a></p><button>Continue</button>`,
+// A clean page (a 20px checkbox whose 44px label is the real tap target; a link in a hidden row): explicit focus ring with 3:1+ in both themes, so the result doesn't depend on the platform's default ring.
+const good = page("Fine", `<h1>All good</h1><p>Two items are due today.</p><p><a href="/" style="display:inline-block;padding:4px 0">Back to the dashboard</a></p><button>Continue</button><p><label style="display:inline-flex;align-items:center;gap:8px;min-height:44px;padding-right:12px"><input type="checkbox" style="width:20px;height:20px;margin:0"> Remember me</label></p><div hidden><a href="/hidden-404">In a hidden row</a></div>`,
   ":focus-visible{outline:2px solid #0645ad;outline-offset:2px} @media (prefers-color-scheme:dark){:focus-visible{outline-color:#9cf}}");
 const SEC = { "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'", "x-content-type-options": "nosniff", "referrer-policy": "same-origin" };
 

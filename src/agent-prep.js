@@ -22,8 +22,18 @@ export function pngSize(buf) {
   return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) };
 }
 
-/** "home-phone-light.png" → { screen: "home", viewport: "phone", variant: "light" } (variant may be a theme or "2x"). */
-export function parseShot(file, viewports) {
+/**
+ * Web: "home-phone-light.png" → { screen: "home", viewport: "phone", variant: "light" } (variant: a theme or "2x").
+ * Mobile (pass themes): "home-dark-largest.png" → { screen: "home", viewport: "largest", variant: "dark" }.
+ */
+export function parseShot(file, viewports, themes = null) {
+  if (themes) {
+    for (const t of themes) for (const v of [...viewports].sort((a, b) => b.length - a.length)) {
+      const suf = `-${t}-${v}.png`;
+      if (file.endsWith(suf) && file.length > suf.length) return { file, screen: file.slice(0, -suf.length), viewport: v, variant: t };
+    }
+    return null;
+  }
   const m = file.match(/^(.+)-([^-]+)-([^-]+)\.png$/);
   if (!m || !viewports.includes(m[2])) return null;
   return { file, screen: m[1], viewport: m[2], variant: m[3] };
@@ -34,8 +44,8 @@ export function parseShot(file, viewports) {
  * for that screen names that theme alone (e.g. a dark-only contrast fail); text-scale shots (the toolkit keeps
  * those only when they show a problem) always. themes: "all" keeps every theme.
  */
-export function selectShots(files, { viewports, themes, findings = [], all = false }) {
-  const shots = files.map(f => parseShot(f, viewports)).filter(Boolean);
+export function selectShots(files, { viewports, themes, findings = [], all = false, mobile = false }) {
+  const shots = files.map(f => parseShot(f, viewports, mobile ? themes : null)).filter(Boolean);
   const first = themes[0];
   const themeOnly = new Set();
   for (const f of findings) {
@@ -50,7 +60,7 @@ export function splitCopy(text) {
   const out = {};
   let cur = null;
   for (const line of String(text || "").split("\n")) {
-    const m = line.match(/^=== (.+?)\s*$/);
+    const m = line.match(/^=== (.+?)(?: ===)?\s*$/);
     if (m) { cur = m[1]; out[cur] = ""; } else if (cur) out[cur] += line + "\n";
   }
   for (const k in out) out[k] = out[k].replace(/\n+$/, "\n");

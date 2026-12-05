@@ -1,6 +1,6 @@
 // page-scripts.js — expressions evaluated in the page. Each returns plain JSON.
 
-// Layout (from Rez Hub's screen-check.js): sideways scroll, elements past the right edge, and text squeezed into a
+// Layout: sideways scroll, elements past the right edge, and text squeezed into a
 // column a letter or two wide (the large-text bug). `root` is a CSS selector for the visible screen, or body.
 export const LAYOUT = root => `(() => {
   const out = [], de = document.documentElement, W = de.clientWidth;
@@ -58,17 +58,17 @@ export const COPY = root => `(() => {
     if (el.children.length > 2 || !vis(el)) continue;
     const t = (el.innerText || "").trim();
     if (t.length > 120 || !/^(no |nothing|empty|you have no|there are no|there's nothing)/i.test(t)) continue;
-    const box = el.closest("section, article, [data-screen], li, .card, main") || el.parentElement;
+    const box = el.closest("section, article, li, .card, main") || el.parentElement;
     if (box && !box.querySelector("button, a[href], [role=button]")) out.push({ rule: "dead-end-empty", sev: "info", text: t.slice(0, 100) });
   }
   return { text, out };
 })()`;
 
-// Visible same-origin links on the page.
-export const HREFS = `[...document.querySelectorAll("a[href]")].map(a => a.getAttribute("href")).filter(h => h && h.startsWith("/") && !h.startsWith("//"))`;
+// Visible same-origin links on the page (a link in a hidden row isn't one anybody can follow).
+export const HREFS = `[...document.querySelectorAll("a[href]")].filter(a => !a.checkVisibility || a.checkVisibility()).map(a => a.getAttribute("href")).filter(h => h && h.startsWith("/") && !h.startsWith("//"))`;
 
 // Visible links to other sites.
-export const EXTERNAL = `[...document.querySelectorAll("a[href^='http']")].map(a => a.href).filter(h => !h.startsWith(location.origin))`;
+export const EXTERNAL = `[...document.querySelectorAll("a[href^='http']")].filter(a => !a.checkVisibility || a.checkVisibility()).map(a => a.href).filter(h => !h.startsWith(location.origin))`;
 
 // Default text scale: root font-size times scale, which is what browser text-size settings do to rem-based CSS.
 export const TEXT_SCALE = s => `(() => { const h = document.documentElement; h.style.fontSize = (parseFloat(getComputedStyle(h).fontSize) * ${s}) + "px"; return true; })()`;

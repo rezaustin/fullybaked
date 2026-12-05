@@ -1,4 +1,4 @@
-// scout.js — the toolkit re-evaluates its own toolset (ported from Rez Hub's audit-scout.js and generalised).
+// scout.js — the toolkit re-evaluates its own toolset.
 //
 //   1. Weights each need in registry/tools.json: 1, plus the target config's `needs` boosts, plus log10 of how many
 //      findings the last report had in that need (a need that keeps finding things gets searched harder).
