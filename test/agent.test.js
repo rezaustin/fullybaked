@@ -5,7 +5,7 @@ import { test, expect } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { selectShots, parseShot, splitCopy, hamming, changedScreens, findingsDigest, renderReview, fitBudget, imageTokens, pngSize, shrinkShots, estimateTokenCount } from "../src/agent-prep.js";
+import { selectShots, parseShot, splitCopy, hamming, changedScreens, findingsDigest, renderReview, fitBudget, imageTokens, pngSize, shrinkShots, estimateTokenCount, pickViewports, buildMessage, streamResult } from "../src/agent-prep.js";
 import { claudeArgs, AGENT_DEFAULTS } from "../src/agent.js";
 import { findChrome, launch } from "../src/chrome.js";
 
@@ -87,19 +87,58 @@ test("tokenx is vendored and estimates", () => {
   expect(n).toBeLessThan(1400);
 });
 
-test("claude runs bare, read-only, structured, on the configured model", () => {
-  const args = claudeArgs("claude", "p", { ...AGENT_DEFAULTS, fallbackModel: "haiku" }, ["/x"]);
+test("claude runs bare, tool-less, structured, on the configured model, with the message on stdin", () => {
+  const args = claudeArgs("claude", { ...AGENT_DEFAULTS, fallbackModel: "haiku" });
   const at = f => args[args.indexOf(f) + 1];
+  expect(args[1]).toBe("-p");
+  expect(args[2]).toBe("--input-format");   // no prompt argument: it comes on stdin
+  expect(at("--input-format")).toBe("stream-json");
+  expect(at("--output-format")).toBe("stream-json");
+  expect(args).toContain("--verbose");      // stream-json output needs it
   expect(at("--model")).toBe("sonnet");
   expect(at("--effort")).toBe("medium");
   expect(at("--fallback-model")).toBe("haiku");
-  expect(at("--tools")).toBe("Read,Grep");
-  expect(at("--output-format")).toBe("json");
+  expect(at("--tools")).toBe("");           // no tools: no Read round trips
+  expect(args).not.toContain("--add-dir");
   expect(JSON.parse(at("--json-schema")).required).toContain("findings");
+  expect(at("--json-schema")).not.toContain("maxItems");   // a schema miss costs a second call: caps are applied after
   expect(at("--mcp-config")).toBe('{"mcpServers":{}}');
   for (const f of ["--strict-mcp-config", "--disable-slash-commands", "--exclude-dynamic-system-prompt-sections", "--max-budget-usd"]) expect(args).toContain(f);
   expect(args).not.toContain("--bare");   // --bare needs an API key; the review runs on the user's Claude Code sign-in
-  expect(at("--add-dir")).toBe("/x");
+});
+
+test("one message: the text, then every shot as a JPEG block after its file name", () => {
+  const shots = [{ out: "home-phone-light.jpg" }, { out: "home-desktop-light.jpg" }];
+  const m = buildMessage("review this", shots, s => Buffer.from(s.out));
+  expect(m.type).toBe("user");
+  const c = m.message.content;
+  expect(c).toHaveLength(5);
+  expect(c[0]).toEqual({ type: "text", text: "review this" });
+  expect(c[1].text).toBe("shot: home-phone-light.jpg");
+  expect(c[2]).toEqual({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: Buffer.from("home-phone-light.jpg").toString("base64") } });
+  expect(c[4].source.data).toBe(Buffer.from("home-desktop-light.jpg").toString("base64"));
+});
+
+test("the stream-json result line is found among the others", () => {
+  const out = ['{"type":"system","subtype":"init"}', '{"type":"assistant","message":{}}', "not json",
+    '{"type":"result","num_turns":1,"structured_output":{"summary":"ok"}}', ""].join("\n");
+  expect(streamResult(out)).toMatchObject({ num_turns: 1, structured_output: { summary: "ok" } });
+  expect(streamResult("garbage")).toBeNull();
+});
+
+test("desktop only where it adds something: a desktop-only fail, a changed or new desktop shot, or when due", () => {
+  const h = c => c.repeat(64);
+  const s = (screen, viewport, hash) => ({ screen, viewport, variant: "light", out: `${screen}-${viewport}-light.jpg`, hash });
+  const shots = [s("home", "phone", h("a")), s("home", "desktop", h("a")), s("rota", "phone", h("a")), s("rota", "desktop", h("a")),
+    s("team", "desktop", h("0")), s("news", "desktop", h("a")), { screen: "reports", viewport: "phone", variant: "2x", out: "reports-phone-2x.jpg", hash: h("a") }];
+  const sent = { "home-desktop-light.jpg": h("a"), "rota-desktop-light.jpg": h("a"), "team-desktop-light.jpg": h("a") };
+  const findings = [{ sev: "fail", where: "rota · desktop · light", screens: ["rota"] }, { sev: "fail", where: "home · phone · desktop", screens: ["home"] },
+    { sev: "warn", where: "home · desktop", screens: ["home"] }, { sev: "fail", where: "4 screens · desktop", screens: ["home", "a", "b", "c"] }];
+  const got = pickViewports(shots, { viewports: ["phone", "desktop"], findings, sent }).map(x => x.out);
+  // home's desktop: unchanged, and its findings name the phone too, only warn, or span 4 screens; rota's: a fail named alone; team's: changed; news: never sent
+  expect(got).toEqual(["home-phone-light.jpg", "rota-phone-light.jpg", "rota-desktop-light.jpg", "team-desktop-light.jpg", "news-desktop-light.jpg", "reports-phone-2x.jpg"]);
+  expect(pickViewports(shots, { viewports: ["phone", "desktop"], findings, sent, due: true })).toHaveLength(shots.length);
+  expect(pickViewports(shots, { viewports: ["phone", "desktop"], findings, sent: null })).toHaveLength(shots.length);
 });
 
 test("shots shrink to JPEG under the long-edge cap, with stable fingerprints", async () => {

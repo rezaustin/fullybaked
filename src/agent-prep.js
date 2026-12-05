@@ -166,3 +166,46 @@ export function fitBudget(shots, textTokens, maxTokens, firstTheme, overhead = 7
   drop(() => true);
   return { keep, dropped, tokens: cost(keep) };
 }
+
+/**
+ * Which viewports after the first the agent sees (web only; phone apps' "viewports" are text sizes). The first
+ * viewport always; another (e.g. desktop) for a screen only when a failing finding names that viewport and not the
+ * first, on at most `maxScreens` screens (warnings and app-wide patterns are on nearly every screen: the periodic full
+ * look covers them), or when its shot is new or moved more than `tolerance` bits since the agent last saw it (`sent`:
+ * file → fingerprint from the cache). Everything when `due` (every few full reviews) or when there is no usable cache.
+ */
+export function pickViewports(shots, { viewports, findings = [], sent = null, due = false, tolerance = 6, maxScreens = 3 }) {
+  const first = viewports[0];
+  if (due || !sent) return shots;
+  const named = new Set();
+  for (const f of findings) {
+    const parts = String(f.where || "").split(" · ").map(s => s.trim());
+    if (f.sev !== "fail" || parts.includes(first) || (f.screens || []).length > maxScreens) continue;
+    for (const v of viewports.slice(1)) if (parts.includes(v)) for (const s of f.screens || []) named.add(`${s}|${v}`);
+  }
+  return shots.filter(s => s.viewport === first || !viewports.includes(s.viewport) || named.has(`${s.screen}|${s.viewport}`)
+    || hamming(s.hash, sent[s.out]) > tolerance);
+}
+
+/**
+ * The whole review as one stream-json user message: the text, then every shot as a JPEG image block after a line
+ * naming its file (so findings can cite it). The agent needs no tools and answers in one turn.
+ */
+export function buildMessage(text, shots, readJpeg) {
+  const content = [{ type: "text", text }];
+  for (const s of shots) {
+    content.push({ type: "text", text: `shot: ${s.out}` });
+    content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: readJpeg(s).toString("base64") } });
+  }
+  return { type: "user", message: { role: "user", content } };
+}
+
+/** The result line of a stream-json run (null when there is none). */
+export function streamResult(stdout) {
+  let res = null;
+  for (const line of String(stdout).split("\n")) {
+    if (!line.startsWith("{")) continue;
+    try { const o = JSON.parse(line); if (o.type === "result") res = o; } catch {}
+  }
+  return res;
+}

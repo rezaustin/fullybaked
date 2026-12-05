@@ -201,7 +201,7 @@ mobile app needs `platform` and `app`. Examples: [`examples/web-app.audit.js`](e
 | `headers` | | web: `{ urls: [] }` extra live URLs |
 | `impeccable` | | web: `{ source: ["public"] }` dirs for the static scan |
 | `lighthouse` | | web: `{ paths: ["/"], formFactors: ["mobile", "desktop"] }` |
-| `agent` | | `{ context: "who uses it", docs: ["docs/design.md"], taste: ["one line per principle"], weekly: true }`, plus `model` (`"sonnet"`), `effort` (`"medium"`), `fallbackModel`, `budgetUsd` (3), `maxInputTokens` (120000), `maxEdge` (1000), `themes` (`"first"` or `"all"`), `guides` (`"digest"` or `"full"`), `incremental` (true), `maxAgeDays` (30), `docMaxTokens` (6000) — see [Agent review cost](#agent-review-cost) |
+| `agent` | | `{ context: "who uses it", docs: ["docs/design.md"], taste: ["one line per principle"], weekly: true }`, plus `model` (`"sonnet"`), `effort` (`"medium"`), `fallbackModel`, `budgetUsd` (3), `maxInputTokens` (120000), `maxEdge` (800), `desktopEvery` (4), `themes` (`"first"` or `"all"`), `guides` (`"digest"` or `"full"`), `incremental` (true), `maxAgeDays` (30), `docMaxTokens` (6000) — see [Agent review cost](#agent-review-cost) |
 | `ignore` | `[]` | `[{ check, rule, where, text, why }]` regexes; matches become `info` (ignored); `why` is shown as "house style: …" |
 | `severity` | `{}` | `{ "axe:region": "info" }` |
 | `ignoreConsole` | `[]` | web: regexes for console errors to ignore |
@@ -228,14 +228,24 @@ headers: { urls: ["https://my-app.example/"] },   // production headers; the dev
 
 `--deep` runs one `claude -p` on your Claude Code sign-in (no API key). It is kept cheap on purpose:
 
-- **Bare run.** Only the Read and Grep tools; no MCP servers, plugins, skills or user settings
-  (`--tools`, `--strict-mcp-config`, `--disable-slash-commands`, `--setting-sources project`,
+- **One message, one call.** Every shot goes in as an image block (after a `shot: <file>` line, so findings can
+  cite it), with the guide, the app's docs, the findings and the copy as text, in a single stream-json message on
+  stdin. The agent has no tools, so it reads no files: no round trips that re-send the growing context, and it sees
+  every shot it is given (reading files one by one, it opened 5 of 53). Prompt caching is off for that call
+  (`DISABLE_PROMPT_CACHING=1`): with one call and runs a week apart, a cache write only adds to the price.
+- **Bare run.** No tools (`--tools ""`), no MCP servers, plugins, skills or user settings
+  (`--strict-mcp-config`, `--disable-slash-commands`, `--setting-sources project`,
   `--exclude-dynamic-system-prompt-sections`). On a machine with many connectors that is ~6.6k tokens of
-  overhead per turn instead of ~53k. (`--bare` would be leaner still but needs an API key.)
+  overhead instead of ~53k. (`--bare` would be leaner still but needs an API key.)
 - **Sonnet at medium effort**, a `--max-budget-usd` cap, an optional `--fallback-model`.
 - **Fewer, smaller pictures.** The first theme of every screen and viewport (on iOS/Android, of every text size); another theme only where a finding
-  names it; text-scale shots that show a problem. Shrunk to JPEG with the long edge at most 1000 px in the same
-  headless Chrome (desktop 1280×900 is ~1,536 tokens, 1000×703 is ~938).
+  names it; text-scale shots that show a problem. Shrunk to JPEG with the long edge at most 800 px in the same
+  headless Chrome (desktop 1280×900 is ~1,536 tokens, 800×563 is ~600; a 393×852 phone shot ~394). Text stays
+  legible at 800 px, and every word is sent as text too.
+- **Desktop when it adds something.** On the web, the first viewport (phone) always; the others (desktop) for a
+  screen only when a failing check names that viewport alone on at most 3 screens, when its shot is new or changed
+  since the agent last saw it, or in every 4th full review (`desktopEvery`). Desktop warnings that cover nearly every
+  screen wait for that full look.
 - **Only what changed.** Each shot gets a 256-bit fingerprint and each screen's words a hash
   (`audit-out/<name>/agent-cache.json`). The next run reviews only new or changed screens and carries the other
   findings forward, marked "carried from". Nothing changed: no call at all. A full review at least every 30 days,
@@ -245,19 +255,32 @@ headers: { urls: ["https://my-app.example/"] },   // production headers; the dev
   6k tokens; the docs copied in, so the agent gets no access to the repo.
 - **Estimated first.** [tokenx](https://github.com/johannschopplich/tokenx) (vendored) and the image formula estimate
   the input; over `maxInputTokens`, shots are left out (other themes, then desktop, then screens) and picked up next run.
-- **Answers once.** `--json-schema` returns the review as JSON (at most 12 findings, terse); `review.md` is rendered
-  from it. Each run appends tokens, cost and turns to `audit-out/<name>/agent-usage.jsonl` and the report's note.
+- **Answers once.** `--json-schema` returns the review as JSON; `review.md` is rendered from it. The caps (12
+  findings, 8 false positives, 5 things that work) are applied after, not in the schema: a schema miss costs a second
+  call. Each run appends tokens, cost and turns to `audit-out/<name>/agent-usage.jsonl` and the report's note.
 
 Measured on a 26-screen staff web app (26 screens × phone/desktop × light/dark; same inputs, measured with
 [ccusage](https://github.com/ccusage/ccusage)):
 
-| | before | after | repeat run, nothing changed |
+| | first version | Read loop | repeat run, nothing changed |
 |---|--:|--:|--:|
 | model | Opus (default) | Sonnet, medium | — |
 | tokens (input + cache + output) | 1,943,383 | 108,414 | 0 |
 | cost at API prices | $1.64 | $0.21 | $0 |
 | time | 3 min 59 s | 48 s | 2 s |
 | findings | 31 + 15 info | 11 + 5 info (capped at 12) | carried |
+
+Then the one-message review, on the same app's audit output (Sonnet, medium; three runs of the Read loop, cost as
+`claude -p` reports it):
+
+| | Read loop (3 runs) | one message, first full review | later full review | nothing changed |
+|---|--:|--:|--:|--:|
+| shots sent / seen | 53 / 5–6 | 53 / 53 | 34 / 34 (7 of 26 desktop) | — |
+| app docs read | 0 of 3 | 3 of 3 | 3 of 3 | — |
+| API calls | 10–11 turns | 1 | 1 | 0 |
+| tokens in / out | 61–94k / 5.1–9.2k | 67.8k / 3.7k | 53.8k / 3.5k | 0 |
+| cost | $0.14–0.23 | $0.17 | $0.14 | $0 |
+| time | 34–52 s | 25 s | 25 s | 2 s |
 
 ## For agents (Claude Code)
 
