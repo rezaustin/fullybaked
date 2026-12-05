@@ -42,10 +42,12 @@ bun bin/fullybaked.js my-app.audit.js --deep         # plus an agent review (spe
 | | `layout` | script errors, console errors, 5xx responses, sideways scroll, elements past the edge, text squeezed into a sliver — at every viewport × theme × text scale | built in |
 | | `axe` | WCAG 2.0–2.2 A/AA violations and best practices on every screen × viewport × theme | axe-core |
 | | `probes` | measured contrast (oklch-safe), tap targets under 24px (crediting labels and `::after` hit areas), controls with no accessible name, polluted names, competing primary buttons, placeholder-only labels, disabled submits, small text, emphasis inflation | ux-ui-audit |
+| | `craft` | what axe and the probes miss: shape contrast under 3:1 (WCAG 1.4.11: dots, pips, rings, control edges, any CSS colour including `color-mix()`), status shown only by colour (1.4.1: a `late`/`error` item that adds no word, icon or label), text an ellipsis, clamp or clip actually cuts off (titles, buttons and tabs warn), and pinch-zoom blocked (1.4.4) as desktop, iPhone and Android each see it, since apps often add the block for one platform only | built in |
 | | `focus` | real Tab key presses, then the focused element's ring: missing indicator (2.4.7), ring contrast under 3:1 (1.4.11), focusable `div`s with no role | ux-ui-audit |
 | | `impeccable` | design anti-patterns on the rendered page (over the same CDP session) and in the source | impeccable |
 | | `routes` | every visible same-origin link plus routes found in source: 5xx, 404, slow, PDFs served as HTML; links to other sites that 404; pages that answer HEAD differently from GET | built in |
 | | `headers` | CSP (and unsafe-inline without nonces), nosniff, referrer, framing, HSTS, Permissions-Policy, cookie HttpOnly/SameSite/Secure; with `headers.urls`, production is the truth and the booted dev server's header findings drop to info | built in |
+| | `source` | a static read of the front-end source for habits: native `confirm()`/`alert()`, `title=` hover tooltips, `role="button"` spans with no tabindex, click handlers on plain divs, zoom blocks, layout-property transitions, `outline: none`, files over 750 KB. One finding per habit, with a count and the first places | built in |
 | | `secrets` | gitleaks over the source | gitleaks |
 | | `lighthouse` | performance, accessibility, best practices, SEO, attached to the same signed-in Chrome | Lighthouse |
 | | `flows` | everyday jobs walked like a person on a phone: real taps at each control's centre (an overlay in the way is caught), typing into the focused field, then an expectation. Per job: done or broken, taps and fields against a budget, the first visible response to each tap in ms, tapped controls under 44px, thumb reach of the finishing tap; `flows.json` and a shot per job | built in |
@@ -148,7 +150,9 @@ No Node needed; everything runs under Bun.
 fullybaked [run] <config>        run every layer
     --quick                     first theme only, no larger text, no Lighthouse
     --deep                      plus the agent review
-    --only=axe,probes           just these checks   (web: tests layout axe probes focus copy impeccable flows routes headers secrets lighthouse;
+    --thorough                  the agent review at full-critique depth (Opus, full guides, whole docs, up to 100
+                                findings, its own cache): a monthly deep pass next to the cheap weekly one
+    --only=axe,probes           just these checks   (web: tests layout axe probes craft focus copy impeccable flows routes headers source secrets lighthouse;
                                                      mobile: mobile-a11y mobile-layout mobile-contrast mobile-copy mobile-stability)
     --skip=lighthouse           all but these
     --screens=home,tasks        just these screens
@@ -197,6 +201,7 @@ mobile app needs `platform` and `app`. Examples: [`examples/web-app.audit.js`](e
 | `textSizes` | `["default", "largest"]` | mobile: Dynamic Type / font scale; `"largest-standard"` stops short of the accessibility sizes |
 | `minTarget` | 44 (iOS) / 48 (Android) | mobile: the comfortable tap-target size behind the `warn` |
 | `waitMs` | `500` | settle time after showing each screen |
+| `sourceScan` | `{ scan: true }` | `{ dirs, bigFileKb }`: folders for the source scan (default `impeccable.source`, else public/src/app/…) |
 | `focusTabs` | `4` | web: Tab presses per screen for the focus check |
 | `tests` | — | `{ cmd, cwd, env }` |
 | `routes` | | web: `{ extra: [], fromSource: [{ file, pattern }], skip: "regex", infoStatus: [{ status, path }], external: true, externalMax: 60, userAgent: "link-check" }` — `userAgent` is what links to other sites see (neutral by default) |
@@ -228,6 +233,11 @@ headers: { urls: ["https://my-app.example/"] },   // production headers; the dev
 ```
 
 ## Agent review cost
+
+**Depth.** The weekly review returns up to `agent.maxFindings` (40) findings and checks every screen against
+`<rules>`: the lines of the app's own docs that state a rule ("never…", "one primary…", "don't…"), numbered and
+sent whole even when a doc is cut to fit; a break comes back as kind `rule` with its R-number. `--thorough`
+(override with `agent.thorough: {…}`) is the same review at full-critique depth for a monthly run.
 
 `--deep` runs one `claude -p` on your Claude Code sign-in (no API key). It is kept cheap on purpose:
 
