@@ -1,0 +1,14 @@
+{
+  "name": "rez-audit",
+  "version": "0.1.0",
+  "private": true,
+  "description": "One audit for any web app: axe-core, measured UX probes, layout, copy, impeccable, routes, headers, Lighthouse, an optional agent review, and a scout that keeps the toolset current.",
+  "type": "module",
+  "bin": { "rez-audit": "bin/rez-audit.js" },
+  "scripts": {
+    "audit": "bun bin/rez-audit.js",
+    "test": "bun test"
+  },
+  "engines": { "bun": ">=1.1" },
+  "license": "MIT"
+}

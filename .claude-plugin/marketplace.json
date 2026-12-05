@@ -1,0 +1,5 @@
+{
+  "name": "rez-audit",
+  "owner": { "name": "Rez Austin" },
+  "plugins": [{ "name": "rez-audit", "source": "./plugin", "description": "One audit for any web app, with a slash command and a skill for agents." }]
+}

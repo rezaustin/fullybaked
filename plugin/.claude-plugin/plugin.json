@@ -1,0 +1,8 @@
+{
+  "name": "rez-audit",
+  "version": "0.1.0",
+  "description": "Run rez-audit (axe-core, measured UX probes, layout, copy, impeccable, routes, headers, Lighthouse, agent review, toolset scout) against a web app and work from its report.",
+  "author": { "name": "Rez Austin" },
+  "repository": "https://github.com/rezaustin/rez-audit",
+  "license": "MIT"
+}
