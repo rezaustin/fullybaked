@@ -1,38 +1,272 @@
 {
   "about": "rez-audit's toolset. status: active = runs every time; optional = runs with a flag; candidate = the scout found it and it isn't wired in yet; retired = dropped, kept so the scout doesn't suggest it again. kind: builtin (code in src/checks), vendored (copied under vendor/ with its licence), npm (pinned, installed into the cache by `rez-audit install`), bin (an external binary, called if present), agent (claude -p). `rez-audit scout` re-reads this file, re-checks every tool's GitHub stars, npm downloads and last push, and searches for better ones against the needs below; --apply bumps pins and lists the top new projects as candidates.",
   "needs": [
-    { "id": "a11y", "what": "WCAG 2.2 AA on every screen: contrast, names, roles, focus, target size", "queries": ["accessibility testing engine", "wcag audit automated"] },
-    { "id": "design", "what": "Design quality and AI-slop anti-patterns; design-system conformance", "queries": ["design anti-pattern detector", "ui design lint agent skill", "claude design skill audit"] },
-    { "id": "ux", "what": "Usability heuristics measured in the DOM: Fitts, Hick, competing primaries, interaction states, microcopy", "queries": ["ux audit heuristics automated", "usability heuristic evaluation tool"] },
-    { "id": "copy", "what": "The words: placeholder copy, plurals, case drift, terminology, ambiguous dates", "queries": ["copy linter ui text", "i18n lint missing translations"] },
-    { "id": "layout", "what": "Phone and desktop layout: overflow, squeezed text, large text, safe areas, script errors", "queries": ["responsive layout regression testing", "visual regression testing"] },
-    { "id": "perf", "what": "Load speed and best practices", "queries": ["lighthouse", "web performance audit cli"] },
-    { "id": "links", "what": "Every route, print page and PDF answers without an error", "queries": ["broken link checker", "link checker cli"] },
-    { "id": "security", "what": "Security headers, cookie flags, secrets never committed", "queries": ["security headers scanner", "secret scanner git"] },
-    { "id": "code", "what": "The app's own tests and code hygiene", "queries": ["unused exports dead code javascript", "html validator cli"] },
-    { "id": "mobile", "what": "Native/Capacitor store apps on simulators", "queries": ["mobile ui testing ai agent", "capacitor e2e testing"] },
-    { "id": "guidelines", "what": "Agent review against written interface guidelines (impeccable, Vercel, Material 3, HIG)", "queries": ["web interface guidelines agent", "ux heuristics review skill"] }
+    {
+      "id": "a11y",
+      "what": "WCAG 2.2 AA on every screen: contrast, names, roles, focus, target size",
+      "queries": [
+        "accessibility testing engine",
+        "wcag audit automated"
+      ]
+    },
+    {
+      "id": "design",
+      "what": "Design quality and AI-slop anti-patterns; design-system conformance",
+      "queries": [
+        "design anti-pattern detector",
+        "ui design lint agent skill",
+        "claude design skill audit"
+      ]
+    },
+    {
+      "id": "ux",
+      "what": "Usability heuristics measured in the DOM: Fitts, Hick, competing primaries, interaction states, microcopy",
+      "queries": [
+        "ux audit heuristics automated",
+        "usability heuristic evaluation tool"
+      ]
+    },
+    {
+      "id": "copy",
+      "what": "The words: placeholder copy, plurals, case drift, terminology, ambiguous dates",
+      "queries": [
+        "copy linter ui text",
+        "i18n lint missing translations"
+      ]
+    },
+    {
+      "id": "layout",
+      "what": "Phone and desktop layout: overflow, squeezed text, large text, safe areas, script errors",
+      "queries": [
+        "responsive layout regression testing",
+        "visual regression testing"
+      ]
+    },
+    {
+      "id": "perf",
+      "what": "Load speed and best practices",
+      "queries": [
+        "lighthouse",
+        "web performance audit cli"
+      ]
+    },
+    {
+      "id": "links",
+      "what": "Every route, print page and PDF answers without an error",
+      "queries": [
+        "broken link checker",
+        "link checker cli"
+      ]
+    },
+    {
+      "id": "security",
+      "what": "Security headers, cookie flags, secrets never committed",
+      "queries": [
+        "security headers scanner",
+        "secret scanner git"
+      ]
+    },
+    {
+      "id": "code",
+      "what": "The app's own tests and code hygiene",
+      "queries": [
+        "unused exports dead code javascript",
+        "html validator cli"
+      ]
+    },
+    {
+      "id": "mobile",
+      "what": "Native/Capacitor store apps on simulators",
+      "queries": [
+        "mobile ui testing ai agent",
+        "capacitor e2e testing"
+      ]
+    },
+    {
+      "id": "guidelines",
+      "what": "Agent review against written interface guidelines (impeccable, Vercel, Material 3, HIG)",
+      "queries": [
+        "web interface guidelines agent",
+        "ux heuristics review skill"
+      ]
+    }
   ],
   "tools": [
-    { "id": "tests", "need": "code", "status": "active", "kind": "builtin", "why": "The target app's own test command, from its config" },
-    { "id": "layout", "need": "layout", "status": "active", "kind": "builtin", "why": "From Rez Hub's screen-check: script/console/server errors, sideways scroll, squeezed text, at every viewport × text scale" },
-    { "id": "axe-core", "need": "a11y", "status": "active", "kind": "npm", "repo": "dequelabs/axe-core", "npm": "axe-core", "version": "4.14.1", "licence": "MPL-2.0", "why": "The engine under Lighthouse, Pa11y and most a11y tools; injected into every screen × viewport × theme (used as a dependency, not copied)" },
-    { "id": "probes", "need": "ux", "status": "active", "kind": "vendored", "repo": "uxbyissa/ux-ui-audit", "licence": "MIT", "path": "vendor/ux-ui-audit", "why": "Measured probes: canvas contrast (oklch-safe), tap targets, accessible names, Fitts/Hick, competing primaries, interaction states, emphasis, LTR copy, focus ring after a real Tab" },
-    { "id": "copy", "need": "copy", "status": "active", "kind": "builtin", "why": "Reading pass, deterministic half: placeholder copy, leaked undefined/NaN/[object Object], doubled words, near-duplicate names across screens; writes copy.txt for the agent's half" },
-    { "id": "impeccable", "need": "design", "status": "active", "kind": "bin", "repo": "pbakaus/impeccable", "npm": "impeccable", "licence": "Apache-2.0", "bin": "~/.claude/skills/impeccable/scripts/impeccable", "why": "The most-starred design skill; its detector scans the rendered page over CDP and the source (called, not copied)" },
-    { "id": "routes", "need": "links", "status": "active", "kind": "builtin", "why": "Every same-origin link seen plus routes declared in source, fetched signed in" },
-    { "id": "headers", "need": "security", "status": "active", "kind": "builtin", "why": "CSP, nosniff, referrer, framing, HSTS, cookie flags" },
-    { "id": "lighthouse", "need": "perf", "status": "active", "kind": "npm", "repo": "GoogleChrome/lighthouse", "npm": "lighthouse", "version": "13.7.0", "licence": "Apache-2.0", "why": "Performance, best practices and a11y scores, attached to the same signed-in Chrome" },
-    { "id": "gitleaks", "need": "security", "status": "active", "kind": "bin", "repo": "gitleaks/gitleaks", "licence": "MIT", "bin": "gitleaks", "why": "Secret scan of the source when installed (brew install gitleaks); skipped otherwise" },
-    { "id": "agent-review", "need": "guidelines", "status": "optional", "flag": "--deep", "kind": "agent", "repo": "vercel-labs/web-interface-guidelines", "licence": "MIT", "why": "claude -p reads screenshots, findings and copy.txt with impeccable's audit/critique, Vercel's guidelines and ux-ui-audit's reading pass; costs tokens, so opt-in" },
-    { "id": "chrome-devtools-mcp", "need": "perf", "status": "candidate", "kind": "npm", "repo": "ChromeDevTools/chrome-devtools-mcp", "npm": "chrome-devtools-mcp", "why": "Agent-driven traces; needs Node" },
-    { "id": "playwright", "need": "layout", "status": "candidate", "kind": "npm", "repo": "microsoft/playwright", "npm": "playwright", "why": "WebKit and Firefox coverage; raw CDP covers Chrome with no dependency" },
-    { "id": "maestro", "need": "mobile", "status": "candidate", "kind": "bin", "repo": "mobile-dev-inc/Maestro", "why": "Repeatable flows in store apps; needs Java 17 and a simulator" },
-    { "id": "knip", "need": "code", "status": "candidate", "kind": "npm", "repo": "webpro-nl/knip", "npm": "knip", "why": "Unused files and exports" },
-    { "id": "linkinator", "need": "links", "status": "candidate", "kind": "npm", "repo": "JustinBeckwith/linkinator", "npm": "linkinator", "why": "External link checking; the built-in routes check covers same-origin" },
-    { "id": "unlighthouse", "need": "perf", "status": "candidate", "kind": "npm", "repo": "harlan-zw/unlighthouse", "npm": "unlighthouse", "why": "Lighthouse on every route of a site; useful for public marketing sites" },
-    { "id": "pa11y", "need": "a11y", "status": "retired", "kind": "npm", "repo": "pa11y/pa11y", "npm": "pa11y", "why": "Wraps axe-core with Puppeteer; axe-core direct is lighter" },
-    { "id": "taste-skill", "need": "design", "status": "retired", "kind": "skill", "repo": "Leonxlnx/taste-skill", "why": "Generation guidance, not an auditor" },
-    { "id": "ui-ux-pro-max", "need": "design", "status": "retired", "kind": "skill", "repo": "nextlevelbuilder/ui-ux-pro-max-skill", "why": "Style catalogue for new designs" }
+    {
+      "id": "tests",
+      "need": "code",
+      "status": "active",
+      "kind": "builtin",
+      "why": "The target app's own test command, from its config"
+    },
+    {
+      "id": "layout",
+      "need": "layout",
+      "status": "active",
+      "kind": "builtin",
+      "why": "From Rez Hub's screen-check: script/console/server errors, sideways scroll, squeezed text, at every viewport × text scale"
+    },
+    {
+      "id": "axe-core",
+      "need": "a11y",
+      "status": "active",
+      "kind": "npm",
+      "repo": "dequelabs/axe-core",
+      "npm": "axe-core",
+      "version": "4.14.1",
+      "licence": "MPL-2.0",
+      "why": "The engine under Lighthouse, Pa11y and most a11y tools; injected into every screen × viewport × theme (used as a dependency, not copied)"
+    },
+    {
+      "id": "probes",
+      "need": "ux",
+      "status": "active",
+      "kind": "vendored",
+      "repo": "uxbyissa/ux-ui-audit",
+      "licence": "MIT",
+      "path": "vendor/ux-ui-audit",
+      "why": "Measured probes, every signal mapped (src/probe-map.js): canvas contrast (oklch-safe), tap targets, accessible names, Fitts/Hick, competing primaries, interaction states, Gestalt, emphasis, design-system drift; folded into axe when both flag the same element"
+    },
+    {
+      "id": "copy",
+      "need": "copy",
+      "status": "active",
+      "kind": "builtin",
+      "why": "Reading pass, deterministic half: placeholder copy, leaked undefined/NaN/[object Object], doubled words, near-duplicate names across screens; writes copy.txt for the agent's half"
+    },
+    {
+      "id": "impeccable",
+      "need": "design",
+      "status": "active",
+      "kind": "bin",
+      "repo": "pbakaus/impeccable",
+      "npm": "impeccable",
+      "licence": "Apache-2.0",
+      "bin": "~/.claude/skills/impeccable/scripts/impeccable",
+      "why": "The most-starred design skill; its detector scans the rendered page over CDP and the source (called, not copied)"
+    },
+    {
+      "id": "routes",
+      "need": "links",
+      "status": "active",
+      "kind": "builtin",
+      "why": "Every same-origin link seen plus routes declared in source, fetched signed in"
+    },
+    {
+      "id": "headers",
+      "need": "security",
+      "status": "active",
+      "kind": "builtin",
+      "why": "CSP, nosniff, referrer, framing, HSTS, cookie flags"
+    },
+    {
+      "id": "lighthouse",
+      "need": "perf",
+      "status": "active",
+      "kind": "npm",
+      "repo": "GoogleChrome/lighthouse",
+      "npm": "lighthouse",
+      "version": "13.7.0",
+      "licence": "Apache-2.0",
+      "why": "Performance, best practices and a11y scores, attached to the same signed-in Chrome"
+    },
+    {
+      "id": "gitleaks",
+      "need": "security",
+      "status": "active",
+      "kind": "bin",
+      "repo": "gitleaks/gitleaks",
+      "licence": "MIT",
+      "bin": "gitleaks",
+      "why": "Secret scan of the source when installed (brew install gitleaks); skipped otherwise"
+    },
+    {
+      "id": "agent-review",
+      "need": "guidelines",
+      "status": "optional",
+      "flag": "--deep",
+      "kind": "agent",
+      "repo": "vercel-labs/web-interface-guidelines",
+      "licence": "MIT",
+      "why": "claude -p reads screenshots, findings and copy.txt with impeccable's audit/critique, Vercel's guidelines and ux-ui-audit's reading pass; costs tokens, so opt-in"
+    },
+    {
+      "id": "chrome-devtools-mcp",
+      "need": "perf",
+      "status": "candidate",
+      "kind": "npm",
+      "repo": "ChromeDevTools/chrome-devtools-mcp",
+      "npm": "chrome-devtools-mcp",
+      "why": "Agent-driven traces; needs Node"
+    },
+    {
+      "id": "playwright",
+      "need": "layout",
+      "status": "candidate",
+      "kind": "npm",
+      "repo": "microsoft/playwright",
+      "npm": "playwright",
+      "why": "WebKit and Firefox coverage; raw CDP covers Chrome with no dependency"
+    },
+    {
+      "id": "maestro",
+      "need": "mobile",
+      "status": "candidate",
+      "kind": "bin",
+      "repo": "mobile-dev-inc/Maestro",
+      "why": "Repeatable flows in store apps; needs Java 17 and a simulator"
+    },
+    {
+      "id": "knip",
+      "need": "code",
+      "status": "candidate",
+      "kind": "npm",
+      "repo": "webpro-nl/knip",
+      "npm": "knip",
+      "why": "Unused files and exports"
+    },
+    {
+      "id": "linkinator",
+      "need": "links",
+      "status": "retired",
+      "kind": "npm",
+      "repo": "JustinBeckwith/linkinator",
+      "npm": "linkinator",
+      "why": "Its job (links to other sites that 404) is built into the routes check"
+    },
+    {
+      "id": "unlighthouse",
+      "need": "perf",
+      "status": "candidate",
+      "kind": "npm",
+      "repo": "harlan-zw/unlighthouse",
+      "npm": "unlighthouse",
+      "why": "Lighthouse on every route of a site; useful for public marketing sites"
+    },
+    {
+      "id": "pa11y",
+      "need": "a11y",
+      "status": "retired",
+      "kind": "npm",
+      "repo": "pa11y/pa11y",
+      "npm": "pa11y",
+      "why": "Wraps axe-core with Puppeteer; axe-core direct is lighter"
+    },
+    {
+      "id": "taste-skill",
+      "need": "design",
+      "status": "retired",
+      "kind": "skill",
+      "repo": "Leonxlnx/taste-skill",
+      "why": "Generation guidance, not an auditor"
+    },
+    {
+      "id": "ui-ux-pro-max",
+      "need": "design",
+      "status": "retired",
+      "kind": "skill",
+      "repo": "nextlevelbuilder/ui-ux-pro-max-skill",
+      "why": "Style catalogue for new designs"
+    }
   ]
 }

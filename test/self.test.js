@@ -45,10 +45,13 @@ test("axe: contrast, button name, image alt, target size", () => {
 });
 
 test("probes: measured contrast, unnamed controls, placeholder-only label", () => {
-  expect(has("probes", "contrast-1.4.3", "home")).toBe(true);
+  // The probe's contrast measurement agrees with axe on the same element, so it folds into axe's finding.
+  const cc = byCheck.axe.find(f => f.rule === "color-contrast");
+  expect(cc.evidence).toMatch(/confirmed by ux-ui-audit probe: text contrast 1\.9\d?:1/);
+  expect(cc.units.some(u => u.startsWith("core:contrast.failures"))).toBe(true);
+  expect(has("probes", "contrast-1.4.3", "home")).toBe(false);
   expect(has("probes", "name-4.1.2", "home")).toBe(true);
   expect(has("probes", "placeholder-as-label", "home")).toBe(true);
-  expect(byCheck.probes.find(f => f.rule === "contrast-1.4.3").text).toMatch(/1\.9\d?:1/);
 });
 
 test("focus: real Tab finds the controls with outline:none, not the clean page", () => {
@@ -71,6 +74,13 @@ test("routes: 500 fails, 404 warns, a .pdf served as HTML warns", () => {
 
 test("headers: missing CSP fails", () => {
   expect(byCheck.headers.some(f => f.rule === "csp" && f.sev === "fail")).toBe(true);
+});
+
+test("no two findings in different checks describe the same thing", () => {
+  expect(has("probes", "sideways-scroll")).toBe(false);   // folded into layout's
+  expect(has("probes", "img-alt-1.1.1")).toBe(false);     // folded into axe's image-alt
+  const ptr = byCheck.probes.filter(f => f.rule === "no-pointer-cursor").map(f => f.text);
+  expect(new Set(ptr).size).toBe(ptr.length);
 });
 
 test("findings are de-duplicated across viewports and themes", () => {

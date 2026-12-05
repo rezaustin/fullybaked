@@ -13,7 +13,7 @@ bun bin/rez-audit.js examples/rez-hub.audit.js --quick  # one theme, no larger t
 bun bin/rez-audit.js examples/rez-hub.audit.js --deep   # plus an agent review (spends Claude tokens)
 ```
 
-Latest Rez Hub report: see [Releases](../../releases) (`rez-hub-report-*.zip` holds report.md, report.json, copy.txt and every screenshot) and [`docs/rez-hub-sample-report.md`](docs/rez-hub-sample-report.md).
+Latest Rez Hub report: [`docs/rez-hub-sample-report.md`](docs/rez-hub-sample-report.md); screenshots, `report.json` and `copy.txt` in the [latest release](../../releases/latest). How it measures up against every upstream tool run on its own: [Compared with the upstream tools](#compared-with-the-upstream-tools).
 
 ## What it checks
 
@@ -25,7 +25,7 @@ Latest Rez Hub report: see [Releases](../../releases) (`rez-hub-report-*.zip` ho
 | | `probes` | measured contrast (oklch-safe canvas parse), tap targets under 24px, controls with no accessible name, polluted names, competing primary buttons, placeholder-only labels, disabled submits, small text, emphasis inflation | ux-ui-audit |
 | | `focus` | real Tab key presses, then the focused element's ring: missing indicator (2.4.7), ring contrast under 3:1 (1.4.11), focusable `div`s with no role | ux-ui-audit |
 | | `impeccable` | design anti-patterns on the rendered page (over the same CDP session) and in the source | impeccable |
-| | `routes` | every same-origin link seen plus routes found in source: 5xx, 404, slow, PDFs served as HTML | built in |
+| | `routes` | every same-origin link seen plus routes found in source: 5xx, 404, slow, PDFs served as HTML; links to other sites that 404 | built in (linkinator's job) |
 | | `headers` | CSP (and unsafe-inline without nonces), nosniff, referrer, framing, HSTS, Permissions-Policy, cookie HttpOnly/SameSite/Secure | built in |
 | | `secrets` | gitleaks over the source, when installed | gitleaks |
 | | `lighthouse` | performance, accessibility, best practices, SEO, attached to the same signed-in Chrome | Lighthouse |
@@ -36,6 +36,34 @@ Latest Rez Hub report: see [Releases](../../releases) (`rez-hub-report-*.zip` ho
 Every finding is de-duplicated across screens, viewports and themes (`home, tasks · phone · light+dark`), carries a
 severity (**fail** · **warn** · **info**), a rule id, a screenshot link where it has one, and is marked 🆕 when it
 wasn't in the previous run; the report lists what was fixed since.
+
+## Compared with the upstream tools
+
+Measured with [`scripts/compare.js`](scripts/compare.js) on a Rez Hub sample (commit `3dab874`, 26 screens × phone/desktop × light/dark, Dec 5 2026). Each upstream tool ran on its own, the way its docs say to use it: axe-core on every screen × viewport × theme, the five ux-ui-audit probes, impeccable's detector over CDP, the Lighthouse CLI signed in, Rez Hub's own `screen-check.js`, and `make audit`'s report from the same commit. rez-audit then ran on a fresh instance with the same commit and seed. A **unit** is one rule on one element (or one thing) at one viewport. **False positives** are judged the same way for every tool: the element is WCAG-exempt (disabled, inert, `aria-hidden`, not rendered, off-screen), an inline link (target-size exception), named by placeholder/title, or a Lighthouse audit of the local server's transport.
+
+| Tool | Items reported | Distinct units | Repeats | False positives | Real units | Covered by rez-audit |
+|---|--:|--:|--:|--:|--:|--:|
+| axe-core | 9 | 3 | 6 | 0 | 3 | 3 (100%) |
+| ux-ui-audit probes | 2,706 | 713 | 1,993 | 116 | 703 | 702 (99.9%) |
+| impeccable detector | 75 | 12 | 63 | 0 | 12 | 12 (100%) |
+| Lighthouse | 10 | 10 | 0 | 0 | 10 | 10 (100%) |
+| screen-check | 0 | 0 | 0 | 0 | 0 | — (clean) |
+| `make audit` | 28 | 27 | 1 | 0 | 27 | 27 (100%) |
+| **All upstream together** | **2,828** | 764 | 2,063 | 116 | **754** | — |
+| **rez-audit** | **481** (160 fail/warn) | 756 | **0** across checks | **1**¹ | — | **753 / 754** |
+
+- **Superset:** 753 of 754 real upstream units. The one left is a row inside a collapsible group that the Hub remembers per browser: it was open in the upstream browser and shut in rez-audit's.²
+- **One sixth of the reading:** 481 items instead of 2,828, because repeats across screens, viewports and themes merge into one finding (`home, tasks · phone+desktop · light+dark`), lead lists group per screen, and the same defect from two engines becomes one finding (axe + probe on the same element → axe's finding with the probe's measurement as evidence; impeccable's low-contrast/tiny-text/skipped-heading fold into the matching axe or probe finding; probe overflow into layout's).
+- **False positives:** the 116 upstream ones are shown as `info` with the reason (`exempt: disabled`, `inline link: exempt`…), never as fail/warn. ¹ The one left was rendered in rez-audit's run and not in the upstream run (UI state), so it may be real.
+- **23 findings no upstream tool produced:** an external link that 404s (`nativity.rezaustin.com`, linked from home), layout past the right edge at 2× text on Reports, copy findings (plural templates, near-duplicate names, clipped text), cookie flags, and routes declared in source.
+
+Full output: [`docs/comparison-rez-hub.md`](docs/comparison-rez-hub.md). The Rez Hub report: [`docs/rez-hub-sample-report.md`](docs/rez-hub-sample-report.md), with screenshots, `report.json` and `copy.txt` in the [latest release](../../releases/latest). Re-run it: `bun scripts/compare.js examples/rez-hub.audit.js --app-clone=<clean clone> --make-audit=<its audit-out/…/report.json>`.
+
+² The measurement's own limits: tools that boot their own copy (`screen-check`, `make audit`) see the same commit and seed but not the same process, and seeded data shows the day's date, so the matcher treats "Friday, December 4" and "Saturday, December 5" as the same text.
+
+### What rez-audit does that `make audit` doesn't
+
+Any app from a config file (boot from git or a path, or a URL; sign-in; discovered, listed or crawled screens). Every ux-ui-audit probe signal, with focus rings measured after real Tab presses. A copy reading pass plus `copy.txt` for the agent. axe best-practice rules. Per-audit Lighthouse findings. Cookie flags, CSP `object-src`, Permissions-Policy. External link checking. gitleaks when installed. Layout at every theme too, with past-edge detection. Cross-engine merging and WCAG-exemption handling, so findings aren't counted twice or raised on disabled/hidden elements. New/fixed since the last run. Severity overrides and ignores per app. A scout that checks licences. A Claude Code plugin with `/audit`. A self-test against planted defects, and the comparison harness above.
 
 ## Setup
 
@@ -93,7 +121,7 @@ One file per app, `<name>.audit.js` (JS, so it can hold functions) or `.json`. O
 | `textScales` | `[1, 2]` | layout re-checked at each; `textScaleScript: s => "js"` for apps with their own text-size setting |
 | `focusTabs` | `4` | Tab presses per screen for the focus check |
 | `tests` | — | `{ cmd, cwd, env }` |
-| `routes` | | `{ extra: [], fromSource: [{ file, pattern }], skip: "regex", infoStatus: [{ status, path }] }` |
+| `routes` | | `{ extra: [], fromSource: [{ file, pattern }], skip: "regex", infoStatus: [{ status, path }], external: true, externalMax: 60 }` — `external: false` stops the HEAD/GET check of links to other sites |
 | `headers` | | `{ urls: [] }` extra live URLs |
 | `impeccable` | | `{ source: ["public"] }` dirs for the static scan |
 | `lighthouse` | | `{ paths: ["/"], formFactors: ["mobile", "desktop"] }` |
@@ -143,7 +171,7 @@ is a normal change: a check in `src/audit.js`, status `active`.
 | [harlan-zw/unlighthouse](https://github.com/harlan-zw/unlighthouse) | 5k | MIT | candidate |
 | [pa11y/pa11y](https://github.com/pa11y/pa11y) | 5k | LGPL-3.0 | retired (axe-core direct is lighter) |
 | [vercel-labs/web-interface-guidelines](https://github.com/vercel-labs/web-interface-guidelines) | 1.3k | MIT | fetched at run time for the agent review |
-| [JustinBeckwith/linkinator](https://github.com/JustinBeckwith/linkinator) | 1.3k | MIT | candidate |
+| [JustinBeckwith/linkinator](https://github.com/JustinBeckwith/linkinator) | 1.3k | MIT | retired: its external-link job is built into `routes` |
 | [uxbyissa/ux-ui-audit](https://github.com/uxbyissa/ux-ui-audit) | 7 | MIT | **five probe scripts vendored** + reading-pass guide ([NOTICE](NOTICE)) |
 | [rezaustin/rez-hub](https://github.com/rezaustin/rez-hub) `make audit` | — | — | screen-check, audit and scout ported and generalised |
 

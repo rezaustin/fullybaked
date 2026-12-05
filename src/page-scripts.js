@@ -67,5 +67,8 @@ export const COPY = root => `(() => {
 // Visible same-origin links on the page.
 export const HREFS = `[...document.querySelectorAll("a[href]")].map(a => a.getAttribute("href")).filter(h => h && h.startsWith("/") && !h.startsWith("//"))`;
 
+// Visible links to other sites.
+export const EXTERNAL = `[...document.querySelectorAll("a[href^='http']")].map(a => a.href).filter(h => !h.startsWith(location.origin))`;
+
 // Default text scale: root font-size times scale, which is what browser text-size settings do to rem-based CSS.
 export const TEXT_SCALE = s => `(() => { const h = document.documentElement; h.style.fontSize = (parseFloat(getComputedStyle(h).fontSize) * ${s}) + "px"; return true; })()`;

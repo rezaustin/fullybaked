@@ -7,10 +7,13 @@ export class Check {
   constructor(id, title, need) { Object.assign(this, { id, title, need, status: "pass", note: "", findings: [], ms: 0 }); this.t0 = Date.now(); this.seen = new Map(); }
   /** f: { sev, rule?, where?, text, key?, screen?, viewport?, theme?, evidence?, shot? } */
   add(f) {
-    const key = f.key || `${f.rule || ""}|${f.text}`;
+    const key = f.key || `${f.rule || ""}|${f.where || ""}|${f.text}`;
     const had = this.seen.get(key);
-    if (had) { for (const k of ["screen", "viewport", "theme"]) if (f[k]) had._at[k].add(f[k]); return had; }
+    if (had) { if (f.example && had._ex) had._ex.add(f.example); for (const k of ["screen", "viewport", "theme"]) if (f[k]) had._at[k].add(f[k]); for (const u of f.units || []) had._units.add(u); for (const e of f.els || []) had._els.add(e); return had; }
     const x = { sev: f.sev || "warn", rule: f.rule, where: f.where || "", text: f.text, ...(f.evidence ? { evidence: f.evidence } : {}), ...(f.shot ? { shot: f.shot } : {}), key: `${this.id}|${key}` };
+    Object.defineProperty(x, "_units", { value: new Set(f.units || []), enumerable: false, writable: true });
+    if (f.example) Object.defineProperty(x, "_ex", { value: new Set([f.example]), enumerable: false, writable: true });
+    Object.defineProperty(x, "_els", { value: new Set((f.els || []).filter(Boolean)), enumerable: false, writable: true });
     x._at = { screen: new Set(f.screen ? [f.screen] : []), viewport: new Set(f.viewport ? [f.viewport] : []), theme: new Set(f.theme ? [f.theme] : []) };
     this.seen.set(key, x); this.findings.push(x);
     return x;
@@ -24,6 +27,9 @@ export function finish(c, cfg, log = () => {}) {
   const ign = (cfg?.ignore || []).map(i => ({ ...i, re: Object.fromEntries(["rule", "where", "text"].filter(k => i[k]).map(k => [k, new RegExp(i[k], "i")])) }));
   for (const f of c.findings) {
     const at = f._at; delete f._at;
+    if (f._units?.size) f.units = [...f._units];
+    if (f._els?.size) f.els = [...f._els].slice(0, 50);
+    if (f._ex?.size > 1) { const ex = [...f._ex]; f.text = `${f.text} (+${ex.length - 1} more: ${ex.slice(1, 4).join("; ")}${ex.length > 4 ? "; …" : ""})`; f.count = ex.length; }
     if (at && (at.screen.size || at.viewport.size)) {
       const parts = [at.screen.size && listOf(at.screen, "screens"), at.viewport.size && [...at.viewport].join("+"), at.theme.size && [...at.theme].join("+")].filter(Boolean);
       f.where = [f.where, parts.join(" · ")].filter(Boolean).join(" · ");

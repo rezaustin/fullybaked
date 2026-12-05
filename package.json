@@ -7,7 +7,8 @@
   "bin": { "rez-audit": "bin/rez-audit.js" },
   "scripts": {
     "audit": "bun bin/rez-audit.js",
-    "test": "bun test"
+    "test": "bun test",
+    "compare": "bun scripts/compare.js"
   },
   "engines": { "bun": ">=1.1" },
   "license": "MIT"

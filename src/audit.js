@@ -15,17 +15,30 @@ import { resolveSource, startTarget } from "./target.js";
 import { launch } from "./chrome.js";
 import { Check, finish, skip, errored, diff } from "./findings.js";
 import { readRegistry, tool, ensureNpmTools, npmPath, binPath, ROOT } from "./tools.js";
-import { LAYOUT, COPY, HREFS, TEXT_SCALE } from "./page-scripts.js";
+import { LAYOUT, COPY, HREFS, EXTERNAL, TEXT_SCALE } from "./page-scripts.js";
 import { writeReport } from "./report.js";
 import { agentReview } from "./agent.js";
 import { scout } from "./scout.js";
+import { probeFindings } from "./probe-map.js";
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const sh = (cmd, opts = {}) => { const r = Bun.spawnSync(cmd, { stdout: "pipe", stderr: "pipe", ...opts }); return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() }; };
 const first = t => String(t || "").split(/(?<=[.!?])\s/)[0].slice(0, 180);
 const PROBE = name => readFileSync(join(ROOT, "vendor/ux-ui-audit", `probe-${name}.js`), "utf8");
 const screenName = s => s.replace(/^[#/]+/, "").replace(/[^\w.-]+/g, "_") || "home";
-const normSel = s => String(s || "").replace(/:nth-(child|of-type)\(\d+\)/g, "").replace(/\[aria-current="[^"]*"\]/g, "");
+export const normSel = s => String(s || "").replace(/:nth-(child|of-type)\(\d+\)/g, "").replace(/\[aria-current="[^"]*"\]/g, "");
+
+// Rules that name the same defect: an axe violation and a probe finding on the same element are one finding.
+const AXE_FAMILY = { "color-contrast": "contrast", "target-size": "target", "button-name": "name", "link-name": "name", "label": "name", "input-button-name": "name", "aria-command-name": "name", "select-name": "name", "aria-input-field-name": "name", "aria-toggle-field-name": "name", "image-alt": "alt" };
+// impeccable rules that restate another engine's finding: folded into it when that one fired on the same screen.
+const IMP_TWIN = { "low-contrast": ["color-contrast", "contrast-1.4.3", "contrast-unverifiable"], "tiny-text": ["small-text"], "skipped-heading": ["heading-order", "heading-skip"] };
+const GROUPED = new Set(["small-text", "fitts-hard-target", "contrast-unverifiable", "no-helper-text", "no-pointer-cursor", "input-constraints", "gestalt-proximity", "clipped", "no-headroom", "ungrouped-number", "concatenated-sentence"]);
+const LAYOUT_TWIN = { "sideways-scroll": "sideways-scroll", "past-right-edge": "past-right-edge" };
+const PROBE_FAMILY = { "contrast-1.4.3": "contrast", "target-size-2.5.8": "target", "name-4.1.2": "name", "img-alt-1.1.1": "alt" };
+const ELID = `window.__rzEl = el => { if (!el || el.nodeType !== 1) return null; const p = []; for (let n = el; n && n.nodeType === 1 && n !== document.documentElement; n = n.parentElement) { let s = n.tagName.toLowerCase(); if (n.id) { p.unshift(s + "#" + n.id); break; } const sib = n.parentElement ? [...n.parentElement.children].filter(c => c.tagName === n.tagName) : []; if (sib.length > 1) s += ":" + (sib.indexOf(n) + 1); p.unshift(s); } return p.join(">"); };
+window.__rzQ = sel => { try { return document.querySelector(sel); } catch (e) { return null; } };
+window.__rzNamedWeakly = el => !!(el && (el.getAttribute("placeholder") || el.getAttribute("title")));
+window.__rzState = el => { if (!el) return "missing"; if (el.closest("[inert]")) return "inert"; if (el.closest("[aria-hidden=true]")) return "aria-hidden"; if (el.matches(":disabled") || el.closest("[aria-disabled=true], fieldset:disabled")) return "disabled"; const r = el.getBoundingClientRect(); if (!r.width || !r.height) return "not rendered"; const cs = getComputedStyle(el); if (cs.visibility === "hidden" || cs.display === "none" || cs.opacity === "0") return "invisible"; if (r.right <= 0 || r.left >= innerWidth) return "off-screen"; return ""; }; true`;
 
 export const ALL = ["tests", "layout", "axe", "probes", "focus", "copy", "impeccable", "routes", "headers", "secrets", "lighthouse"];
 
@@ -63,6 +76,7 @@ export async function audit(cfg, opts = {}) {
       for (const l of [...new Set(lines.filter(l => /^error: /.test(l)))].slice(0, 10)) c.add({ sev: "fail", where: "test", rule: "error", text: l.slice(0, 200) });
       const sum = txt.match(/(\d+) pass[\s\S]*?(\d+) fail/); c.note = sum ? `${sum[1]} pass, ${sum[2]} fail` : `exit ${r.code}`;
       if (r.code && !c.findings.length) c.add({ sev: "fail", where: "test", text: txt.trim().split("\n").slice(-3).join(" ").slice(0, 300) });
+      for (const f of c.findings) f._units.add(`test:${f.text.slice(0, 80)}`);
       done(c);
     }
   }
@@ -101,9 +115,9 @@ export async function audit(cfg, opts = {}) {
       page.on(d => {
         if (!layoutC) return;
         const at = { screen: ctx.screen, viewport: ctx.viewport, theme: ctx.theme };
-        if (d.method === "Runtime.exceptionThrown") { const m = (d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text || "").split("\n")[0]; layoutC.add({ sev: "fail", rule: "script-error", text: `script error: ${m.slice(0, 200)}`, ...at }); }
-        if (d.method === "Runtime.consoleAPICalled" && d.params.type === "error") { const m = d.params.args.map(a => a.value ?? a.description ?? "").join(" ").slice(0, 200); if (!ignoreConsole.some(r => r.test(m))) layoutC.add({ sev: "fail", rule: "console-error", text: `console error: ${m}`, ...at }); }
-        if (d.method === "Network.responseReceived" && d.params.response.status >= 500 && d.params.response.url.startsWith(base)) { const u = d.params.response.url.slice(base.length); layoutC.add({ sev: d.params.response.status === 503 ? "warn" : "fail", rule: "server-error", text: `server error ${d.params.response.status} on ${u.split("?")[0]}`, ...at }); }
+        if (d.method === "Runtime.exceptionThrown") { const m = (d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text || "").split("\n")[0]; layoutC.add({ sev: "fail", rule: "script-error", text: `script error: ${m.slice(0, 200)}`, units: [`sc:script-error|${m.slice(0, 60)}`], ...at }); }
+        if (d.method === "Runtime.consoleAPICalled" && d.params.type === "error") { const m = d.params.args.map(a => a.value ?? a.description ?? "").join(" ").slice(0, 200); if (!ignoreConsole.some(r => r.test(m))) layoutC.add({ sev: "fail", rule: "console-error", text: `console error: ${m}`, units: [`sc:console-error|${m.slice(0, 60)}`], ...at }); }
+        if (d.method === "Network.responseReceived" && d.params.response.status >= 500 && d.params.response.url.startsWith(base)) { const u = d.params.response.url.slice(base.length); layoutC.add({ sev: d.params.response.status === 503 ? "warn" : "fail", rule: "server-error", text: `server error ${d.params.response.status} on ${u.split("?")[0]}`, units: [`sc:server-error|${d.params.response.status} ${u.split("?")[0]}`], ...at }); }
       });
 
       // Sign in.
@@ -140,7 +154,7 @@ export async function audit(cfg, opts = {}) {
       const AXE = axeC ? readFileSync(npmPath("axe-core/axe.min.js"), "utf8") : "";
       const P = probeC ? { core: PROBE("core"), heur: PROBE("heuristics"), perc: PROBE("perception"), ltr: PROBE("ltr") } : {};
       const FOCUS = focusC ? PROBE("focus") : "";
-      const hrefs = new Set();
+      const hrefs = new Set(), external = new Map();
       const corpus = new Map();
       const evalJSON = async src => { try { const v = await page.run(src); return typeof v === "string" ? JSON.parse(v) : v; } catch (e) { return { error: e.message }; } };
 
@@ -157,44 +171,50 @@ export async function audit(cfg, opts = {}) {
             const shotFile = `${name}-${v.name}-${theme}.png`;
             writeFileSync(join(SHOTS, shotFile), await page.shot());
             for (const h of (await page.run(HREFS).catch(() => [])) || []) hrefs.add(h.split("#")[0]);
-            if (layoutC) for (const p of (await page.run(LAYOUT(root)).catch(() => [])) || []) layoutC.add({ sev: "fail", rule: p.rule, text: p.text, key: `${p.rule}|${p.key || p.text}|${v.name}`, shot: shotFile, ...at });
+            if (cfg.routes.external !== false) for (const h of (await page.run(EXTERNAL).catch(() => [])) || []) { if (!external.has(h)) external.set(h, name); }
+            if (layoutC) for (const p of (await page.run(LAYOUT(root)).catch(() => [])) || []) layoutC.add({ sev: "fail", rule: p.rule, text: p.text, key: `${p.rule}|${p.key || p.text}|${v.name}`, shot: shotFile, units: [layoutUnit(p, name, v.name, 1)], ...at });
+            // Element identity and WCAG-exempt state, shared by axe, the probes and the cross-check.
+            await page.run(ELID).catch(() => {});
+            const axeEls = new Map(); // `${family}|${elId}` → axe finding
             if (axeC) {
               if (!(await page.run("!!window.axe").catch(() => false))) await page.run(AXE + ";true");
-              const res = await page.run(`axe.run(document, { runOnly: { type: "tag", values: ["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"] }, resultTypes: ["violations"] }).then(r => r.violations.map(v => ({ id: v.id, impact: v.impact, help: v.help, url: v.helpUrl, tags: v.tags.filter(t => /^wcag\\d/.test(t)), nodes: v.nodes.slice(0, 3).map(n => ({ t: n.target.join(" "), s: (n.failureSummary || "").split("\\n").slice(1, 2).join("").trim() })), count: v.nodes.length })))`).catch(e => { axeC.note = e.message; return []; });
+              const res = await page.run(`axe.run(document, { runOnly: { type: "tag", values: ["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa","best-practice"] }, resultTypes: ["violations"] }).then(r => r.violations.map(v => ({ id: v.id, impact: v.impact, help: v.help, wcag: v.tags.some(t => /^wcag\\d/.test(t)), nodes: v.nodes.slice(0, 60).map(n => ({ t: n.target.join(" "), el: __rzEl(__rzQ(n.target.join(" "))), s: (n.failureSummary || "").split("\\n").slice(1, 2).join("").trim() })), count: v.nodes.length })))`).catch(e => { axeC.note = e.message; return []; });
               for (const x of res || []) {
                 const n0 = x.nodes[0] || {};
-                axeC.add({ sev: ["critical", "serious"].includes(x.impact) ? "fail" : "warn", rule: x.id, key: `${x.id}|${normSel(n0.t)}|${v.name}`, text: `${x.help} (${x.impact}; ${x.count} element${x.count === 1 ? "" : "s"}, e.g. \`${n0.t || "?"}\`)`, evidence: n0.s, shot: shotFile, ...at });
+                const sev = x.wcag ? (["critical", "serious"].includes(x.impact) ? "fail" : "warn") : (["critical", "serious"].includes(x.impact) ? "warn" : "info");
+                const f = axeC.add({ sev, rule: x.id, key: `${x.id}|${normSel(n0.t)}|${v.name}`, text: `${x.wcag ? "" : "[best practice] "}${x.help} (${x.impact}; ${x.count} element${x.count === 1 ? "" : "s"}, e.g. \`${n0.t || "?"}\`)`, evidence: n0.s, shot: shotFile, units: x.nodes.map(n => `axe:${x.id}|${normSel(n.t)}|${v.name}`), els: x.nodes.map(n => n.el), ...at });
+                const fam = AXE_FAMILY[x.id];
+                if (fam) for (const n of x.nodes) if (n.el) axeEls.set(`${fam}|${n.el}`, f);
               }
             }
-            if (probeC) {
-              const core = await evalJSON(P.core);
-              for (const f of (core.contrast?.failures || [])) probeC.add({ sev: "fail", rule: "contrast-1.4.3", key: `contrast|${normSel(f.selector)}|${theme}`, text: `text contrast ${f.ratio}:1, needs ${f.required}:1 — "${f.text}" (${f.color} on ${f.background}, ${f.fontSize})`, shot: shotFile, ...at });
-              for (const f of (core.tapTargets?.tooSmall || []).filter(f => !f.exemptInlineLink)) probeC.add({ sev: v.mobile ? "fail" : "warn", rule: "target-size-2.5.8", key: `tap|${normSel(f.selector)}|${v.name}`, text: `tap target ${f.size}px, under 24×24 — ${f.tag} "${f.text}" (\`${f.selector}\`)`, ...at });
-              for (const f of (core.naming?.unnamed || [])) probeC.add({ sev: "fail", rule: "name-4.1.2", key: `unnamed|${normSel(f.selector)}`, text: `${f.tag}${f.type ? `[${f.type}]` : ""} has no accessible name (\`${f.selector}\`)`, ...at });
-              for (const f of (core.naming?.pollutedNames || [])) probeC.add({ sev: "warn", rule: "polluted-name", key: `polluted|${normSel(f.selector)}`, text: `accessible name swallows its options: "${f.accessibleName}"`, ...at });
-              for (const f of (core.naming?.duplicateNames || [])) probeC.add({ sev: "warn", rule: "same-name-different-place", key: `dupname|${f.name}`, text: `${f.count} controls named "${f.name}" go to different places (${f.destinations.slice(0, 3).join(", ")})`, ...at });
-              for (const f of (core.structure?.skippedLevels || [])) probeC.add({ sev: "info", rule: "heading-skip", key: `hskip|${JSON.stringify(f)}`, text: `heading level skipped: ${typeof f === "string" ? f : JSON.stringify(f)}`, ...at });
-              if (core.head && !core.head.lang) probeC.add({ sev: "fail", rule: "html-lang", text: "<html> has no lang", ...at });
-              if (theme === themes[0]) {
-                const h = await evalJSON(P.heur);
-                if (h.fitts?.competingPrimaries) probeC.add({ sev: "warn", rule: "competing-primaries", key: `prim|${name}|${v.name}`, text: `${h.fitts.competingPrimaries.count} controls styled as primary: ${h.fitts.competingPrimaries.labels.slice(0, 4).map(l => `"${l}"`).join(", ")}`, shot: shotFile, ...at });
-                for (const f of (h.microcopy?.placeholderAsOnlyLabel || [])) probeC.add({ sev: "warn", rule: "placeholder-as-label", key: `ph|${normSel(f.selector)}`, text: `field labelled only by its placeholder "${f.placeholder}" (\`${f.selector}\`)`, ...at });
-                for (const f of (h.microcopy?.submitBlockedWithoutExplanation || [])) probeC.add({ sev: "warn", rule: "disabled-submit", key: `ds|${f.text}`, text: `submit "${f.text}" disabled before the user acted`, ...at });
-                for (const f of (h.visualHierarchy?.smallTextUnder12px || [])) probeC.add({ sev: v.mobile ? "warn" : "info", rule: "small-text", key: `small|${f.text}|${v.name}`, text: `text under 12px (${f.size}): "${f.text}"`, ...at });
-                const miss = h.interactionStates?.missing || [];
-                if (miss.includes("focus") && miss.includes("focusVisible")) probeC.add({ sev: "info", rule: "no-focus-styles", key: "nofocus", text: "no :focus or :focus-visible rules in readable stylesheets", ...at });
-                const perc = await evalJSON(P.perc);
-                const pb = parseInt(perc.emphasis?.proportionBold);
-                if (pb > 40 && perc.emphasis?.textElementsOnScreen > 8) probeC.add({ sev: "info", rule: "emphasis-inflation", key: `bold|${name}|${v.name}`, text: `${perc.emphasis.proportionBold} of on-screen text is semibold or heavier — weight has stopped carrying hierarchy`, ...at });
-                for (const f of (perc.constraints || []).slice(0, 3)) if (f?.issue || f?.note) probeC.add({ sev: "info", rule: "input-constraints", key: `cons|${f.selector}`, text: `${f.selector || "input"}: ${f.issue || f.note}`, ...at });
-                if (ti === 0 && copyC) {
-                  const ltr = await evalJSON(P.ltr);
-                  for (const f of (ltr.pluralCandidates || [])) copyC.add({ sev: "warn", rule: "plural", key: `plural|${f.rendered}`, text: `"${f.rendered}" — ${f.issue || "plural template"}`, ...at });
-                  for (const f of (ltr.formatting?.ambiguousDates || [])) copyC.add({ sev: "warn", rule: "ambiguous-date", key: `date|${f.rendered}`, text: `ambiguous date "${f.rendered}"`, ...at });
-                  for (const f of (ltr.truncation?.clipped || []).filter(f => !f.looksLikeFilename)) copyC.add({ sev: "info", rule: "clipped", key: `clip|${f.full}`, text: `text clipped by ${f.shortfall}: "${f.full}"`, ...at });
-                  if (ltr.capitalisation?.mixed) copyC.add({ sev: "info", rule: "case-drift", key: `case|${name}`, text: `mixed label case: ${ltr.capitalisation.stylesFound.join(", ")}`, ...at });
-                  for (const f of (ltr.foreignRuns?.runs || []).filter(f => !f.hasLangAttribute)) copyC.add({ sev: "info", rule: "foreign-run-no-lang", key: `lang|${f.text}`, text: `${f.script} text without lang: "${f.text}"`, ...at });
+            // Probe findings: exempt elements become info with the reason; ones axe already flagged merge into axe's finding.
+            const addProbe = async (check, list) => {
+              for (const p of list) {
+                const fam = PROBE_FAMILY[p.rule];
+                let exempt = "", el = null;
+                if (p.selector && (fam || /^(target-size|contrast|name)/.test(p.rule))) {
+                  const st = await page.run(`(() => { const e = __rzQ(${JSON.stringify(p.selector)}); return { el: __rzEl(e), state: __rzState(e), weak: __rzNamedWeakly(e) }; })()`).catch(() => ({}));
+                  el = st.el; exempt = st.state || "";
+                  if (!exempt && p.rule === "name-4.1.2" && st.weak) exempt = "has a name from placeholder/title (weak, but a name)";
                 }
+                if (exempt && exempt !== "missing") { check.add({ sev: "info", rule: p.rule, key: p.key.replace(/@.*/, ""), text: `${p.text} — exempt: ${exempt}`, units: [p.unit], ...at }); continue; }
+                // Same defect already reported by another engine on this screen: fold the probe's evidence into it.
+                let twin = fam && el && axeEls.get(`${fam}|${el}`);
+                if (!twin && fam && !p.selector) twin = axeC?.findings.find(a => AXE_FAMILY[a.rule] === fam && a._at?.screen.has(name) && a._at?.viewport.has(v.name));
+                if (!twin && LAYOUT_TWIN[p.rule]) twin = layoutC?.findings.find(a => a.rule === LAYOUT_TWIN[p.rule] && a._at?.screen.has(name) && a._at?.viewport.has(v.name));
+                if (twin) { twin._units.add(p.unit); if (!twin.corroborated) { twin.corroborated = true; twin.evidence = [twin.evidence, `confirmed by ux-ui-audit probe: ${p.text}`].filter(Boolean).join(" · "); } continue; }
+                // Lead lists (many elements, same kind) become one finding per screen with examples.
+                const grouped = GROUPED.has(p.rule);
+                check.add({ sev: p.sev, rule: p.rule, key: grouped ? `${p.rule}|${name}|${p.sev === "info" ? "" : v.name}` : p.key, text: p.text, example: grouped ? p.text.replace(/^[^"]*/, "").slice(0, 60) : undefined, units: [p.unit], els: [el], shot: p.sev === "info" ? undefined : shotFile, ...at });
+              }
+            };
+            const pctx = { viewport: v.name, theme, mobile: !!v.mobile };
+            if (probeC) {
+              await addProbe(probeC, probeFindings("core", await evalJSON(P.core), pctx));
+              if (ti === 0) {
+                await addProbe(probeC, probeFindings("heur", await evalJSON(P.heur), pctx));
+                await addProbe(probeC, probeFindings("perc", await evalJSON(P.perc), pctx));
+                if (copyC) await addProbe(copyC, probeFindings("ltr", await evalJSON(P.ltr), pctx));
               }
             }
             if (copyC && ti === 0) {
@@ -210,12 +230,7 @@ export async function audit(cfg, opts = {}) {
                 await page.key("Tab", "Tab", 9); await sleep(60);
                 const f = await evalJSON(FOCUS);
                 if (f.error || !f.focusedElement) continue;
-                const el = f.focusedElement, id = `${el.tag}${el.role ? `[role=${el.role}]` : ""} "${el.text || el.ariaLabel || ""}"`;
-                const vd = f.verdict || {};
-                if (/^FAIL/.test(vd.visibleIndicator || "")) focusC.add({ sev: "fail", rule: "focus-visible-2.4.7", key: `nofocus|${el.tag}|${el.text}`, text: `${id}: no visible focus indicator`, ...at });
-                if (vd.contrastPasses === false) focusC.add({ sev: "fail", rule: "focus-contrast-1.4.11", key: `ringc|${el.tag}|${el.text}|${theme}`, text: `${id}: focus ring ${vd.contrastRatio}:1 (${f.indicator.outlineColor} on ${f.indicator.backgroundBehind}), needs 3:1`, ...at });
-                if (/^FAIL/.test(vd.semantics || "")) focusC.add({ sev: "warn", rule: "focusable-no-role", key: `norole|${el.tag}|${el.text}`, text: `${id}: focusable with no role — announced as text, no Space/Enter for free`, ...at });
-                if (/thin/.test(vd.note_thickness || "")) focusC.add({ sev: "info", rule: "thin-ring", key: `thin|${f.indicator.outlineWidth}`, text: `focus ring ${f.indicator.outlineWidth} wide (2px recommended, SC 2.4.13 AAA)`, ...at });
+                await addProbe(focusC, probeFindings("focus", f, pctx));
               }
             }
             if (impC && impBin && ti === 0) {
@@ -224,7 +239,13 @@ export async function audit(cfg, opts = {}) {
               let j = null; try { j = JSON.parse(r.out); } catch {}
               for (const x of (Array.isArray(j) ? j : j?.findings || [])) {
                 const rule = x.antipattern || x.rule || x.id || "finding";
-                impC.add({ sev: x.severity === "error" ? "fail" : "warn", rule, key: `${rule}|${x.snippet || x.selector || x.description || ""}`, text: first(x.description || x.message || x.name || rule) + (x.snippet ? ` — \`${String(x.snippet).slice(0, 80)}\`` : x.selector ? ` — \`${x.selector}\`` : ""), shot: shotFile, ...at });
+                const unit = `imp:${rule}|${String(x.snippet || x.selector || x.description || "").slice(0, 60)}`;
+                // impeccable's low-contrast is axe's color-contrast in other words: merge it when axe saw contrast here.
+                const here = (c, rules) => c?.findings.find(a => rules.includes(a.rule) && a._at?.screen.has(name) && a._at?.viewport.has(v.name));
+                const tw = IMP_TWIN[rule] || [];
+                const twin = here(axeC, tw) || here(probeC, tw);
+                if (twin) { twin._units.add(unit); continue; }
+                impC.add({ sev: x.severity === "error" ? "fail" : "warn", rule, key: unit, text: first(x.description || x.message || x.name || rule) + (x.snippet ? ` — \`${String(x.snippet).slice(0, 80)}\`` : x.selector ? ` — \`${x.selector}\`` : ""), shot: shotFile, units: [unit], ...at });
               }
               if (r.code > 1 && !j) impC.note = "detector error: " + (r.err || r.out).trim().slice(0, 120);
             }
@@ -245,7 +266,7 @@ export async function audit(cfg, opts = {}) {
               const found = (await page.run(LAYOUT(root)).catch(() => [])) || [];
               let shot = null;
               if (found.length) { shot = `${name}-${v.name}-${sc}x.png`; writeFileSync(join(SHOTS, shot), await page.shot()); }
-              for (const p of found) layoutC.add({ sev: "fail", rule: p.rule, key: `${p.rule}|${p.key || p.text}|${v.name}|${sc}`, text: p.text, shot, ...ctx });
+              for (const p of found) layoutC.add({ sev: "fail", rule: p.rule, key: `${p.rule}|${p.key || p.text}|${v.name}|${sc}`, text: p.text, shot, units: [layoutUnit(p, name, v.name, sc)], ...ctx });
             }
           }
         }
@@ -266,7 +287,7 @@ export async function audit(cfg, opts = {}) {
           for (const dir of cfg.impeccable.source || []) {
             const r = sh([impBin, "detect", join(repo, dir), "--json", "--no-advisory"], { cwd: repo });
             let j = null; try { j = JSON.parse(r.out); } catch {}
-            for (const x of (Array.isArray(j) ? j : j?.findings || [])) { const rule = x.antipattern || x.rule || x.id; impC.add({ sev: "warn", rule, key: `${rule}|${x.file}:${x.line}`, where: `${relative(repo, x.file || "")}${x.line ? ":" + x.line : ""}`, text: first(x.description || x.message || x.name || rule) }); }
+            for (const x of (Array.isArray(j) ? j : j?.findings || [])) { const rule = x.antipattern || x.rule || x.id; impC.add({ sev: "warn", rule, key: `${rule}|${x.file}:${x.line}`, units: [`imp:${rule}|${String(x.description || x.snippet || "").slice(0, 60)}`], where: `${relative(repo, x.file || "")}${x.line ? ":" + x.line : ""}`, text: first(x.description || x.message || x.name || rule) }); }
           }
           done(impC);
         }
@@ -297,7 +318,18 @@ export async function audit(cfg, opts = {}) {
           if (r.status === 200 && ms > 3000) c.add({ sev: "warn", rule: "slow-route", where: h, text: `took ${ms} ms` });
           try { await r.body?.cancel?.(); } catch {}
         }
-        c.note = `${list.length} routes`; done(c);
+        // Links to other sites (linkinator's job): HEAD, then GET if HEAD isn't allowed. Sign-in walls are fine.
+        const ext = [...external].filter(([u]) => !/^https?:\/\/(localhost|127\.)/.test(u)).slice(0, cfg.routes.externalMax || 60);
+        await Promise.all(ext.map(async ([u, screen]) => {
+          const get = m => fetch(u, { method: m, redirect: "follow", signal: AbortSignal.timeout(10000), headers: { "user-agent": "rez-audit link check" } });
+          let r = await get("HEAD").catch(e => ({ status: 0, statusText: e.name }));
+          if ([0, 403, 405, 501].includes(r.status)) r = await get("GET").catch(e => ({ status: 0, statusText: e.name }));
+          try { await r.body?.cancel?.(); } catch {}
+          if (r.status === 404 || r.status === 410) c.add({ sev: "warn", rule: "external-404", where: u, text: `${r.status} (linked from ${screen})` });
+          else if (r.status >= 500 || r.status === 0) c.add({ sev: "info", rule: "external-error", where: u, text: `${r.status || r.statusText} (linked from ${screen}; may be temporary)` });
+        }));
+        for (const f of c.findings) f._units.add(`route:${f.where}`);
+        c.note = `${list.length} routes, ${ext.length} external links`; done(c);
       }
 
       // Headers and cookies.
@@ -326,6 +358,7 @@ export async function audit(cfg, opts = {}) {
           if (!k.sameSite || k.sameSite === "None") c.add({ sev: "warn", rule: "cookie-samesite", where, text: `SameSite ${k.sameSite || "not set"}` });
           if (base.startsWith("https") && !k.secure) c.add({ sev: "warn", rule: "cookie-secure", where, text: "no Secure flag on https" });
         }
+        for (const f of c.findings) f._units.add(`hdr:${f.rule}|${f.where.startsWith(base) || f.where.startsWith("booted") ? "app" : f.where}`);
         done(c);
       }
 
@@ -342,9 +375,14 @@ export async function audit(cfg, opts = {}) {
             if (!existsSync(out)) { c.add({ sev: "warn", where: `${p} ${ff}`, text: "Lighthouse didn't run: " + (r.err || r.out).trim().split("\n").pop().slice(0, 160) }); continue; }
             const lh = JSON.parse(readFileSync(out, "utf8"));
             for (const [k, cat] of Object.entries(lh.categories)) {
-              const s = Math.round((cat.score ?? 0) * 100); scores.push(`${ff} ${k} ${s}`);
-              const bad = cat.auditRefs.filter(a => a.weight > 0 && lh.audits[a.id].score !== null && lh.audits[a.id].score < 0.9);
-              if (s < 90) c.add({ sev: s < 50 ? "fail" : "warn", rule: k, where: `${p} ${ff}`, key: `${k}|${p}|${ff}`, text: `${cat.title} ${s}/100: ` + bad.slice(0, 4).map(a => lh.audits[a.id].title + (lh.audits[a.id].displayValue ? ` (${lh.audits[a.id].displayValue})` : "")).join("; ") });
+              const sc = Math.round((cat.score ?? 0) * 100); scores.push(`${ff} ${k} ${sc}`);
+              if (sc < 50) c.add({ sev: "fail", rule: k, where: `${p} ${ff}`, key: `cat|${k}|${p}|${ff}`, text: `${cat.title} ${sc}/100`, units: [`lhcat:${k}|${ff}`] });
+              else if (sc < 90) c.add({ sev: "warn", rule: k, where: `${p} ${ff}`, key: `cat|${k}|${p}|${ff}`, text: `${cat.title} ${sc}/100`, units: [`lhcat:${k}|${ff}`] });
+            }
+            // Every failing audit, once per audit (both form factors merged), with the measured value.
+            for (const a of lhFailing(lh)) {
+              const known = LH_LOCAL_ONLY.has(a.id) && /^http:\/\/(127\.0\.0\.1|localhost)/.test(base);
+              c.add({ sev: known ? "info" : a.cat === "seo" ? "info" : "warn", rule: a.id, where: p, key: `audit|${a.id}|${p}`, text: `${a.title}${a.value ? ` (${a.value})` : ""}${known ? " — local sample server only" : ""}`, units: [`lh:${a.title}|${ff}`], viewport: ff });
             }
           }
           c.note = scores.join(", "); done(c);
@@ -377,6 +415,21 @@ export async function audit(cfg, opts = {}) {
   try { unlinkSync(latest); } catch {} try { symlinkSync(stamp, latest); } catch {}
   log(`\n${result.line}\nreport: ${relative(process.cwd(), join(OUT, "report.md"))}`);
   return { OUT, checks, ...result };
+}
+
+// Failing Lighthouse audits: scored, under 0.9, and weighted in at least one category.
+export function lhFailing(lh) {
+  const cat = {};
+  for (const [k, c] of Object.entries(lh.categories)) for (const r of c.auditRefs) if (r.weight > 0) cat[r.id] ||= k;
+  return Object.entries(lh.audits).filter(([id, a]) => cat[id] && a.score !== null && a.score < 0.9 && !["manual", "notApplicable", "informative"].includes(a.scoreDisplayMode)).map(([id, a]) => ({ id, title: a.title, value: a.displayValue, cat: cat[id] }));
+}
+// Audits that measure the local sample server rather than the app (http/1.1, no TLS on 127.0.0.1).
+const LH_LOCAL_ONLY = new Set(["is-on-https", "redirects-http", "uses-http2", "uses-text-compression"]);
+
+function layoutUnit(p, screen, viewport, scale) {
+  if (p.rule === "squeezed-text") return `sc:squeezed-text|${screen}|${viewport}|${scale}|${(p.text.match(/"([^"]*)"/) || [])[1] || ""}`;
+  if (p.rule === "sideways-scroll") return `sc:sideways-scroll|${screen}|${viewport}|${scale}`;
+  return `layout:${p.rule}|${p.key || p.text}|${screen}|${viewport}|${scale}`;
 }
 
 async function crawl(page, base, max) {
