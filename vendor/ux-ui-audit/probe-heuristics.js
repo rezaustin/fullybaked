@@ -144,7 +144,19 @@
     return filled || named;
   };
 
-  const primaries = firstScreen.filter((el) => looksPrimary(el) && rect(el).width > 60);
+  // fullybaked change: a selected tab, a pressed segment, a filter chip or a card is filled because it's a state or a
+  // container, not because it's the screen's main action; and a fill only counts if it stands out from what's behind
+  // it (contrast ≥ 2:1), so a pale chip on a white card isn't read as a call to action.
+  const isStateOrCard = (el) =>
+    el.matches('[role=tab], [role=radio], [role=option], [role=switch], [aria-pressed], [aria-selected], [aria-checked]') ||
+    !!el.closest('[role=tablist], [role=radiogroup], [role=listbox], [role=toolbar], nav') ||
+    rect(el).height > 64 || (label(el) || "").length > 32 ||
+    (el.parentElement && [...el.parentElement.children].filter((c) => c !== el && c.tagName === el.tagName && c.className === el.className).length >= 1 && !/\b(primary|cta)\b/i.test((el.className || "").toString()));
+  const rgb = (c) => { const m = String(c).match(/[\d.]+/g); return m ? m.slice(0, 4).map(Number) : null; };
+  const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+  const behind = (el) => { for (let p = el.parentElement; p; p = p.parentElement) { const c = rgb(getComputedStyle(p).backgroundColor); if (c && (c[3] === undefined || c[3] > 0.5)) return c; } return [255, 255, 255]; };
+  const standsOut = (el) => { const c = rgb(getComputedStyle(el).backgroundColor); if (!c || c[3] === 0) return /\b(primary|cta)\b/i.test((el.className || "").toString()); const a = lum(c), b = lum(behind(el)); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 2; };
+  const primaries = firstScreen.filter((el) => looksPrimary(el) && standsOut(el) && rect(el).width > 60 && !isStateOrCard(el));
 
   OUT.fitts = {
     inputMode: isTouch ? "touch (origin: thumb rest, bottom centre)" : "pointer (origin: viewport centre)",

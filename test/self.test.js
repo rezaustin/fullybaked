@@ -10,6 +10,9 @@ import { audit, identicalScreens, changedScreens } from "../src/audit.js";
 import { startTarget } from "../src/target.js";
 import { Check, finish, diff } from "../src/findings.js";
 import { freePort } from "../src/target.js";
+import { hoistShared } from "../src/noise.js";
+import { probeFindings } from "../src/probe-map.js";
+import { flowFindings } from "../src/flows.js";
 import { findChrome } from "../src/chrome.js";
 
 const out = mkdtempSync(join(tmpdir(), "fullybaked-test-"));
@@ -97,7 +100,60 @@ test("findings are de-duplicated across viewports and themes", () => {
   expect(img[0].where).toMatch(/light\+dark/);
 });
 
+test("flows: the working one passes with fast feedback; the planted dead button breaks with no feedback", () => {
+  const f = byCheck.flows;
+  expect(f.find(x => x.rule === "flow-summary" && /^Continue: done in 1 tap/.test(x.text))).toBeTruthy();
+  expect(f.find(x => x.rule === "flow-broken" && /Save the dashboard: step 2: "Saved" never appeared/.test(x.text))?.sev).toBe("fail");
+  expect(f.find(x => x.rule === "flow-no-feedback" && /Save the dashboard/.test(x.text))?.sev).toBe("warn");
+  expect(f.some(x => /^Continue/.test(x.text) && x.sev !== "info")).toBe(false);
+  expect(existsSync(join(r.OUT, "flows.json"))).toBe(true);
+});
+
 // Units.
+test("shared chrome is reported once; repeated info leads collapse; units are kept", () => {
+  const c = new Check("probes", "P");
+  const screens = ["a", "b", "c", "d", "e"];
+  for (const s of screens) for (const ex of ['"My work"', `"only on ${s}"`]) c.add({ sev: "warn", rule: "small-text", key: `small-text|${s}`, text: `text under 12px (11px): ${ex}`, example: ex, screen: s, viewport: "phone", units: [`u:${s}:${ex}`] });
+  for (const s of screens) c.add({ sev: "info", rule: "case-drift", key: `case|${s}`, text: `mixed label case on ${s}`, screen: s, units: [`c:${s}`] });
+  hoistShared(c, screens.length);
+  finish(c, {});
+  const st = c.findings.filter(f => f.rule === "small-text");
+  expect(st.length).toBe(6); // one shared + one per screen for its own example
+  const shared = st.find(f => /My work/.test(f.text));
+  expect(shared.text).toMatch(/on 5 screens/);
+  expect(shared.where).toMatch(/all screens/);
+  expect(st.filter(f => /My work/.test(f.text)).length).toBe(1);
+  expect(c.findings.filter(f => f.rule === "case-drift").length).toBe(1);
+  const units = c.findings.flatMap(f => f.units || []);
+  expect(units.length).toBe(15);
+});
+
+test("probe noise: '0 messages' is a lead, a collapsed box isn't 'clipped', clipped text still warns", () => {
+  const ctx = { viewport: "phone", theme: "light", mobile: true };
+  const pl = probeFindings("ltr", { pluralCandidates: [{ rendered: "0 messages", issue: "zero rendered as a count", suggested: "No messages yet" }, { rendered: "1 items", issue: "singular count with a plural noun" }] }, ctx);
+  expect(pl.map(f => f.sev)).toEqual(["info", "warn"]);
+  const hr = probeFindings("ltr", { expansionHeadroom: { tightControls: [{ text: "Hours a week", fill: "17600%", boxWidth: 1, contentWidth: 176, alreadyClipped: true }, { text: "Edit", fill: "119%", boxWidth: 40, contentWidth: 48, alreadyClipped: true }] } }, ctx);
+  expect(hr.map(f => f.sev)).toEqual(["info", "warn"]);
+  expect(hr[0].text).toMatch(/1px box/);
+});
+
+test("flow findings: budget, covered tap, small target, slow first response", () => {
+  const r = { name: "Job", ok: true, taps: 3, fields: 0, ms: 2000, steps: [
+    { i: 1, kind: "tap", label: "Open", w: 30, h: 30, feedbackMs: 20, ms: 300, reach: "easy" },
+    { i: 2, kind: "tap", label: "Next", w: 100, h: 48, feedbackMs: 900, ms: 900, reach: "easy" },
+    { i: 3, kind: "tap", label: "Done", w: 100, h: 48, feedbackMs: 10, ms: 200, covered: "Cookie banner", reach: "regrip" },
+  ] };
+  const rules = flowFindings(r, { maxTaps: 2 }).map(f => `${f.sev}:${f.rule}`);
+  for (const x of ["info:flow-summary", "warn:flow-too-many-taps", "warn:flow-small-target", "warn:flow-slow-feedback", "fail:flow-covered", "info:flow-reach"]) expect(rules).toContain(x);
+});
+
+test("house style: an ignore with a reason says why", () => {
+  const c = new Check("impeccable", "I"); c.add({ sev: "warn", rule: "overused-font", text: "primary font montserrat" });
+  finish(c, { ignore: [{ check: "impeccable", rule: "overused-font", why: "brand font" }] });
+  expect(c.findings[0]).toMatchObject({ sev: "info", ignored: true });
+  expect(c.findings[0].text).toMatch(/house style: brand font/);
+});
+
 test("fill replaces {vars} deep", () => {
   expect(fill({ a: ["{repo}/x", { b: "{port}" }], c: 3 }, { repo: "/r", port: 9 })).toEqual({ a: ["/r/x", { b: "9" }], c: 3 });
 });

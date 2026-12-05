@@ -36,7 +36,8 @@ export function finish(c, cfg, log = () => {}) {
       f.screens = [...at.screen];
     }
     const o = cfg?.severity?.[`${c.id}:${f.rule}`]; if (o) f.sev = o;
-    if (ign.some(i => (!i.check || i.check === c.id) && Object.entries(i.re).every(([k, re]) => re.test(f[k] || "")))) { f.sev = "info"; f.ignored = true; }
+    const hit = ign.find(i => (!i.check || i.check === c.id) && Object.entries(i.re).every(([k, re]) => re.test(f[k] || "")));
+    if (hit) { f.sev = "info"; f.ignored = true; if (hit.why) f.text = `${f.text} — house style: ${hit.why}`; }
   }
   c.findings.sort((a, b) => SEVS.indexOf(a.sev) - SEVS.indexOf(b.sev));
   if (c.status !== "skip" && c.status !== "error") c.status = c.findings.some(f => f.sev === "fail") ? "fail" : c.findings.some(f => f.sev === "warn") ? "warn" : "pass";

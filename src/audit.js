@@ -22,6 +22,8 @@ import { agentReview } from "./agent.js";
 import { scout } from "./scout.js";
 import { probeFindings } from "./probe-map.js";
 import { mobileRun } from "./mobile/run.js";
+import { runFlows } from "./flows.js";
+import { hoistShared } from "./noise.js";
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const sh = (cmd, opts = {}) => { const r = Bun.spawnSync(cmd, { stdout: "pipe", stderr: "pipe", ...opts }); return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() }; };
@@ -36,6 +38,8 @@ const AXE_FAMILY = { "color-contrast": "contrast", "target-size": "target", "but
 const IMP_TWIN = { "low-contrast": ["color-contrast", "contrast-1.4.3", "contrast-unverifiable"], "tiny-text": ["small-text"], "skipped-heading": ["heading-order", "heading-skip"] };
 // impeccable rules about a CSS declaration, not an element: one finding for the whole app (with file:line when the
 // source scan finds it), not one per screen.
+// impeccable's overused-font description names six example fonts, not the one it found: lead with what it measured.
+const impText = (rule, x) => rule === "overused-font" && x.snippet ? `${String(x.snippet).replace(/^Primary font: /i, "primary font ")} — on impeccable's list of overused fonts` : first(x.description || x.message || x.name || rule);
 const IMP_SITEWIDE = new Set(["overused-font", "single-font", "generic-font", "font-pairing", "flat-type-hierarchy", "pure-black-white", "gradient-text", "dark-glow"]);
 const GROUPED = new Set(["small-text", "fitts-hard-target", "contrast-unverifiable", "no-helper-text", "no-pointer-cursor", "input-constraints", "gestalt-proximity", "clipped", "no-headroom", "ungrouped-number", "concatenated-sentence"]);
 const LAYOUT_TWIN = { "sideways-scroll": "sideways-scroll", "past-right-edge": "past-right-edge" };
@@ -50,7 +54,7 @@ window.__rzHit = (el, rule) => { if (!el) return ""; const lab = el.closest("lab
   return ""; };
 window.__rzState = el => { if (!el) return "missing"; if (el.closest("[inert]")) return "inert"; if (el.closest("[aria-hidden=true]")) return "aria-hidden"; if (el.matches(":disabled") || el.closest("[aria-disabled=true], fieldset:disabled")) return "disabled"; const r = el.getBoundingClientRect(); if (!r.width || !r.height) return "not rendered"; if (el.checkVisibility && !el.checkVisibility({ contentVisibilityAuto: true })) return "not rendered (collapsed or skipped)"; const cs = getComputedStyle(el); if (cs.visibility === "hidden" || cs.display === "none" || cs.opacity === "0") return "invisible"; if (r.right <= 0 || r.left >= innerWidth) return "off-screen"; return ""; }; true`;
 
-export const ALL = ["tests", "layout", "axe", "probes", "focus", "copy", "impeccable", "routes", "headers", "secrets", "lighthouse"];
+export const ALL = ["tests", "layout", "axe", "probes", "focus", "copy", "impeccable", "flows", "routes", "headers", "secrets", "lighthouse"];
 
 export async function audit(cfg, opts = {}) {
   const log = opts.log || console.log;
@@ -118,7 +122,7 @@ export async function audit(cfg, opts = {}) {
   }
 
   // The browser layers.
-  const BROWSER = ["layout", "axe", "probes", "focus", "copy", "impeccable", "routes", "headers", "lighthouse"];
+  const BROWSER = ["layout", "axe", "probes", "focus", "copy", "impeccable", "flows", "routes", "headers", "lighthouse"];
   let target = null, page = null, scratch = null;
   const cleanup = () => { try { page?.close(); } catch {} try { target?.stop(); } catch {} if (scratch) try { rmSync(scratch, { recursive: true, force: true }); } catch {} };
   process.once("SIGINT", () => { cleanup(); process.exit(130); });
@@ -147,6 +151,7 @@ export async function audit(cfg, opts = {}) {
       else if (si?.url) await page.goto(base + si.url, si.wait || 1500);
       else await page.goto(base + "/");
       if (si?.check && !(await page.run(si.check))) throw new Error("sign-in didn't take (signIn.check is false)");
+      if (si?.after) await page.run(si.after).catch(() => {});
       const startUrl = await page.run("location.href");
 
       // Screens.
@@ -267,7 +272,7 @@ export async function audit(cfg, opts = {}) {
                 const tw = IMP_TWIN[rule] || [];
                 const twin = here(axeC, tw) || here(probeC, tw);
                 if (twin) { twin._units.add(unit); continue; }
-                if (IMP_SITEWIDE.has(rule)) { impC.add({ sev: "warn", rule, key: `sitewide|${rule}`, text: first(x.description || x.message || x.name || rule), units: [unit], ...at }); continue; }
+                if (IMP_SITEWIDE.has(rule)) { impC.add({ sev: "warn", rule, key: `sitewide|${rule}`, text: impText(rule, x), units: [unit], ...at }); continue; }
                 impC.add({ sev: x.severity === "error" ? "fail" : "warn", rule, key: unit, text: first(x.description || x.message || x.name || rule) + (x.snippet ? ` — \`${String(x.snippet).slice(0, 80)}\`` : x.selector ? ` — \`${x.selector}\`` : ""), shot: shotFile, units: [unit], ...at });
               }
               if (r.code > 1 && !j) impC.note = "detector error: " + (r.err || r.out).trim().slice(0, 120);
@@ -294,13 +299,34 @@ export async function audit(cfg, opts = {}) {
           }
         }
       }
+      // Task walkthroughs: everyday jobs, tapped like a person would, on a fresh page each. Flows change data, so they
+      // run only on an app this run booted (sample data), unless flowsOnUrl.
+      if (want("flows")) {
+        const c = mk("flows", "Task walkthroughs (taps, feedback, reach)", "ux");
+        if (!cfg.flows?.length) skip(c, "no `flows` in config", cfg, log);
+        else if (cfg.url && !cfg.flowsOnUrl) skip(c, "flows change data: they run on a booted sample app (set flowsOnUrl: true to allow)", cfg, log);
+        else {
+          await page.theme(themes[0]);
+          const vps = viewports.filter(v => !cfg.flowViewports || cfg.flowViewports.includes(v.name));
+          const results = [];
+          for (const v of vps) {
+            await page.viewport(v);
+            ctx = { screen: "flows", viewport: v.name, theme: themes[0] };
+            results.push(...await runFlows({ page, cfg, check: c, viewport: v, show, reload: async () => { await reload(); if (si?.after) await page.run(si.after).catch(() => {}); }, shot: async f => { writeFileSync(join(SHOTS, f), await page.shot()); return f; }, log }));
+          }
+          writeFileSync(join(OUT, "flows.json"), JSON.stringify(results, null, 2));
+          c.note = `${cfg.flows.length} flows × ${vps.map(v => v.name).join("/")} · ${results.filter(r => r.ok).length}/${results.length} done`;
+          done(c);
+        }
+      }
       const matrix = `${screens.length} screens × ${viewports.length} viewports × ${themes.length} themes`;
       if (layoutC) { layoutC.note = `${matrix}, text ${[1, ...scales].join("/")}×`; done(layoutC); }
       if (axeC) { axeC.note ||= matrix; done(axeC); }
-      if (probeC) { probeC.note = matrix; done(probeC); }
+      if (probeC) { hoistShared(probeC, screens.length); probeC.note = matrix; done(probeC); }
       if (focusC) { focusC.note = `${cfg.focusTabs || 4} Tab presses per screen`; done(focusC); }
       if (copyC) {
         nearDuplicateNames(corpus, copyC);
+        hoistShared(copyC, screens.length);
         identicalScreens(corpus, copyC);
         writeFileSync(join(OUT, "copy.txt"), [...corpus].map(([k, t]) => `=== ${k}\n${t}\n`).join("\n"));
         copyC.note = `${corpus.size} screens read → copy.txt`; done(copyC);
@@ -311,7 +337,7 @@ export async function audit(cfg, opts = {}) {
           for (const dir of cfg.impeccable.source || []) {
             const r = sh([impBin, "detect", join(repo, dir), "--json", "--no-advisory"], { cwd: repo });
             let j = null; try { j = JSON.parse(r.out); } catch {}
-            for (const x of (Array.isArray(j) ? j : j?.findings || [])) { const rule = x.antipattern || x.rule || x.id; impC.add({ sev: "warn", rule, key: IMP_SITEWIDE.has(rule) ? `sitewide|${rule}` : `${rule}|${x.file}:${x.line}`, units: [`imp:${rule}|${String(x.description || x.snippet || "").slice(0, 60)}`], where: `${relative(repo, x.file || "")}${x.line ? ":" + x.line : ""}`, text: first(x.description || x.message || x.name || rule) }); }
+            for (const x of (Array.isArray(j) ? j : j?.findings || [])) { const rule = x.antipattern || x.rule || x.id; impC.add({ sev: "warn", rule, key: IMP_SITEWIDE.has(rule) ? `sitewide|${rule}` : `${rule}|${x.file}:${x.line}`, units: [`imp:${rule}|${String(x.description || x.snippet || "").slice(0, 60)}`], where: `${relative(repo, x.file || "")}${x.line ? ":" + x.line : ""}`, text: impText(rule, x) }); }
           }
           done(impC);
         }
@@ -447,7 +473,10 @@ export async function audit(cfg, opts = {}) {
   if (mobileMeta) screensSeen = mobileMeta.screens;
   const meta = { name: cfg.name, stamp, commit, platform: cfg.platform || "web", ...(mobileMeta ? { device: mobileMeta.device } : {}), screens: mobileMeta ? mobileMeta.screens : screensSeen.map(screenName), config: cfg.file, tool: `fullybaked ${JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version}`, viewports: mobileMeta ? [mobileMeta.device] : cfg.viewports.map(v => v.name), themes: quick ? cfg.themes.slice(0, 1) : cfg.themes, textScales: mobileMeta ? mobileMeta.sizes : quick ? [1] : cfg.textScales };
   let review = null;
-  if (opts.deep) { writeReport(OUT, meta, checks, delta); review = await agentReview({ OUT, cfg, repo, log }); if (review?.check) { checks.push(review.check); } }
+  // The agent review runs with --deep, or weekly when the config says `agent.weekly` (full runs only).
+  const deep = opts.deep || (cfg.agent?.weekly && !quick && !opts.only?.length && !opts.screens?.length && daysSinceReview(outRoot, stamp) >= 7);
+  if (deep && !opts.deep) log("… weekly agent review is due (agent.weekly)");
+  if (deep) { writeReport(OUT, meta, checks, delta); review = await agentReview({ OUT, cfg, repo, log }); if (review?.check) { checks.push(review.check); } }
   const result = writeReport(OUT, meta, checks, delta, review);
   const latest = join(outRoot, "latest");
   try { unlinkSync(latest); } catch {} try { symlinkSync(stamp, latest); } catch {}
@@ -515,6 +544,13 @@ function nearDuplicateNames(corpus, c) {
     if (Math.min(ea.n, eb.n) > 3) continue; // both common: probably two real words (Note/Nope)
     c.add({ sev: "info", rule: "near-duplicate-name", key: `near|${[a, b].sort().join("/")}`, text: `"${a}" (${ea.n}×) vs "${b}" (${eb.n}×) — one name or a typo?`, where: [...new Set([...ea.screens, ...eb.screens])].slice(0, 4).join(", ") });
   }
+}
+
+/** Days since the last run that has an agent review (Infinity if none). */
+export function daysSinceReview(outRoot, except) {
+  if (!existsSync(outRoot)) return Infinity;
+  const d = readdirSync(outRoot).filter(d => /^\d{4}-\d{2}-\d{2}T/.test(d) && d !== except && existsSync(join(outRoot, d, "review.json"))).sort().pop();
+  return d ? (Date.now() - Date.parse(d.slice(0, 10) + "T" + d.slice(11).replace(/-/g, ":") + "Z")) / 864e5 : Infinity;
 }
 
 export function latestReport(outRoot, except) {

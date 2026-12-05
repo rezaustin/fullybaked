@@ -7,6 +7,8 @@ This repository contains code copied from, or derived from, the following works.
    Copyright (c) 2026 UXBYISSA (uxbyissa.com). MIT License.
    Copied (one attribution line added at the top of each file):
      vendor/ux-ui-audit/probe-core.js, probe-heuristics.js, probe-perception.js, probe-focus.js, probe-ltr.js
+   Modified: probe-heuristics.js — competing-primaries skips tabs, segmented controls, chips, cards and fills that
+     don't stand out from their background (marked "fullybaked change" in the file).
    Modified (marked "fullybaked:"): probe-core.js accName() falls back to textContent for labels that aren't
    rendered; each probe's visible() also asks checkVisibility(), so content of a closed <details> is skipped.
    Excerpted: vendor/ux-ui-audit/READING-PASS.md (sections of SKILL.md).
