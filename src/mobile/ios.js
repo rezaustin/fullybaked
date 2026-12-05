@@ -2,17 +2,13 @@
 // text size; idb (fb-idb + idb_companion, MIT) for the accessibility tree VoiceOver reads. Sizes are in points.
 
 import { existsSync, readdirSync, statSync, readFileSync } from "node:fs";
+import { findIdbCli as findIdb, ensureIdb, which } from "../tools.js";
 import { join } from "node:path";
 
 const run = (cmd, opts = {}) => { const r = Bun.spawnSync(cmd, { stdout: "pipe", stderr: "pipe", ...opts }); return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() }; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-export function findIdb() {
-  const w = Bun.which("idb"); if (w) return w;
-  const base = join(process.env.HOME || "", "Library/Python");
-  if (existsSync(base)) for (const v of readdirSync(base).sort().reverse()) { const p = join(base, v, "bin/idb"); if (existsSync(p)) return p; }
-  return null;
-}
+export { findIdb };
 /** The Python that idb was installed into (its own shebang), for the in-process scanner. */
 export function idbPython(idb) { try { const l = readFileSync(idb, "utf8").split("\n")[0]; if (l.startsWith("#!")) { const p = l.slice(2).trim().split(" "); return p[0].endsWith("env") ? p[1] : p[0]; } } catch {} return "python3"; }
 export const iosReady = () => process.platform === "darwin" && run(["xcrun", "simctl", "help"]).code === 0;
@@ -50,8 +46,9 @@ export function normalizeIos(tree) {
 
 export async function iosDriver(cfg, log) {
   const a = cfg.app?.ios || {};
+  if (!findIdb() || !which("idb_companion")) await ensureIdb(undefined, log);
   const idb = findIdb();
-  if (!idb) throw new Error("idb not found: brew install facebook/fb/idb-companion && pip3 install fb-idb");
+  if (!idb) throw new Error("idb not found: run fullybaked install");
   // Device: the configured one, or the booted one, or boot the first available iPhone.
   const list = JSON.parse(run(["xcrun", "simctl", "list", "devices", "available", "-j"]).out || "{}").devices || {};
   const all = Object.values(list).flat();
