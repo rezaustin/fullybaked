@@ -87,3 +87,18 @@ test("contrast is measured from the screenshot: light grey text fails, dark text
   const f = screenFindings({ ...state(t), img, px: 1 });
   expect(f.find(x => x.rule === "contrast-1.4.3")?.sev).toBe("fail");
 });
+
+test("iOS web views: the area hit-testing reaches counts as the target; text under a fixed bar isn't measured; a row past the edge is a scroller", () => {
+  const link = { ...el("Link", "Print my week", [300, 380, 28, 15], ["Link"]), hitFrame: { x: 288, y: 344, width: 52, height: 51 } };
+  const t = normalizeIos(ios([link, el("Heading", "Calendar", [20, 100, 200, 40], ["Header"])]));
+  expect(screenFindings(state(t, { platform: "ios", unit: "pt", minTarget: 44 })).some(x => x.rule.startsWith("target-size"))).toBe(false);
+  const strokes = (x, y) => x % 6 < 2 && y > 4 && y < 16;
+  const img = decodePng(png(120, 60, (x, y) => (y < 20 && strokes(x, y) ? [170, 170, 170] : [255, 255, 255])));
+  const under = { nodes: [{ role: "StaticText", label: "Faint", text: true, frame: { x: 0, y: 0, w: 120, h: 20 } }, { role: "Button", label: "Tab", interactive: true, enabled: true, frame: { x: 0, y: 10, w: 60, h: 40 } }], screen: { w: 120, h: 60 } };
+  expect(screenFindings({ ...state(under), img, px: 1 }).some(x => x.rule === "contrast-1.4.3")).toBe(false);
+  const day = (x, l) => ({ role: "Button", label: l, interactive: true, enabled: true, frame: { x, y: 500, w: 70, h: 110 } });
+  const big = { nodes: [day(20, "Sat 5"), day(100, "Sun 6"), day(180, "Mon 7"), day(260, "Tue 8"), day(340, "Wed 9")], screen: { w: 402, h: 874 } };
+  const f = screenFindings(state(big, { platform: "ios", unit: "pt", size: "largest" }), state({ nodes: [], screen: big.screen }));
+  expect(f.find(x => x.rule === "row-past-edge")?.sev).toBe("info");
+  expect(f.some(x => x.rule === "off-screen-large-text")).toBe(false);
+});

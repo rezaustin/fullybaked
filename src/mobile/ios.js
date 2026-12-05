@@ -27,6 +27,7 @@ export function normalizeIos(tree) {
     const node = {
       role: type, label, value, hint: (n.help || "").trim(), id: n.AXUniqueId || "",
       frame: { x: f.x || 0, y: f.y || 0, w: f.width || 0, h: f.height || 0 },
+      ...(n.hitFrame ? { hit: { x: n.hitFrame.x, y: n.hitFrame.y, w: n.hitFrame.width, h: n.hitFrame.height } } : {}),
       interactive: (ACTIONABLE.has(type) || traits.includes("Button") || traits.includes("Link") || traits.includes("Adjustable")) && type !== "Application",
       enabled: n.enabled !== false && !traits.includes("NotEnabled"),
       text: type === "StaticText" || type === "Heading" || traits.includes("StaticText") || traits.includes("Header"),
