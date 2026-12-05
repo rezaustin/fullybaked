@@ -1,4 +1,4 @@
-rez-audit
+fullybaked
 Copyright (c) 2026 Rez Austin. MIT licence (see LICENSE).
 
 This repository contains code copied from, or derived from, the following works.
@@ -7,7 +7,7 @@ This repository contains code copied from, or derived from, the following works.
    Copyright (c) 2026 UXBYISSA (uxbyissa.com). MIT License.
    Copied (one attribution line added at the top of each file):
      vendor/ux-ui-audit/probe-core.js, probe-heuristics.js, probe-perception.js, probe-focus.js, probe-ltr.js
-   Modified (marked "rez-audit:"): probe-core.js accName() falls back to textContent for labels that aren't
+   Modified (marked "fullybaked:"): probe-core.js accName() falls back to textContent for labels that aren't
    rendered; each probe's visible() also asks checkVisibility(), so content of a closed <details> is skipped.
    Excerpted: vendor/ux-ui-audit/READING-PASS.md (sections of SKILL.md).
    Full licence text: vendor/ux-ui-audit/LICENSE.
@@ -21,8 +21,8 @@ This repository contains code copied from, or derived from, the following works.
    No text copied verbatim.
 
 Used as external tools, not copied (each keeps its own licence):
-   axe-core (MPL-2.0) — installed at a pinned version into ~/.cache/rez-audit and injected into pages unmodified.
-   Lighthouse (Apache-2.0) — installed at a pinned version into ~/.cache/rez-audit and run as a CLI.
+   axe-core (MPL-2.0) — installed at a pinned version into ~/.cache/fullybaked and injected into pages unmodified.
+   Lighthouse (Apache-2.0) — installed at a pinned version into ~/.cache/fullybaked and run as a CLI.
    impeccable (Apache-2.0) — the user's installed skill binary, run as a CLI.
    gitleaks (MIT) — run as a CLI when installed.
    idb (MIT, Meta) — fb-idb and idb_companion, installed by the user, run as a CLI and through its Python client

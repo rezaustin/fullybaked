@@ -1,4 +1,4 @@
-// __NAME__ — rez-audit config for a web app. Every key is optional except `url` or `boot`. README.md#config has the full list.
+// __NAME__ — fullybaked config for a web app. Every key is optional except `url` or `boot`. README.md#config has the full list.
 
 export default {
   name: "__NAME__",
@@ -6,7 +6,7 @@ export default {
   // Either reach an app that is already running…
   url: "__URL__",
 
-  // …or let rez-audit boot it on a free port, from an empty folder with a clean environment:
+  // …or let fullybaked boot it on a free port, from an empty folder with a clean environment:
   // source: { git: "https://github.com/you/app.git", ref: "main" },   // or { path: "../app" } (read only)
   // boot: {
   //   seed: [["{bun}", "{repo}/scripts/seed.js"]],

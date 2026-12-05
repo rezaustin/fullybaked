@@ -6,6 +6,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
-      - run: bun bin/rez-audit.js install
+      - run: bun bin/fullybaked.js install
       - run: bun test
         env: { CHROME: /usr/bin/google-chrome }

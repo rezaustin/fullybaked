@@ -1,4 +1,4 @@
-// Vendored from https://github.com/uxbyissa/ux-ui-audit (scripts/probe-core.js, v1.0.0), MIT — see LICENSE in this folder. Changes marked "rez-audit:".
+// Vendored from https://github.com/uxbyissa/ux-ui-audit (scripts/probe-core.js, v1.0.0), MIT — see LICENSE in this folder. Changes marked "fullybaked:".
 /**
  * probe-core.js — universal UX/UI measurement probe
  *
@@ -126,7 +126,7 @@
     const r = rect(el);
     if (r.width === 0 || r.height === 0) return false;
     const cs = getComputedStyle(el);
-    // rez-audit: content of a closed <details> (and other skipped content) keeps a size but isn't shown.
+    // fullybaked: content of a closed <details> (and other skipped content) keeps a size but isn't shown.
     if (el.checkVisibility && !el.checkVisibility({ contentVisibilityAuto: true })) return false;
     return cs.visibility !== "hidden" && cs.display !== "none" && cs.opacity !== "0";
   };
@@ -238,7 +238,7 @@
     }
     if (el.id) {
       const l = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
-      // rez-audit: innerText is "" for a label that isn't rendered (inside a closed <details>, say); fall back to textContent.
+      // fullybaked: innerText is "" for a label that isn't rendered (inside a closed <details>, say); fall back to textContent.
       const lt = l ? (l.innerText || l.textContent || "").trim().replace(/\s+/g, " ") : "";
       if (lt) return { name: lt, from: "label[for]" };
     }

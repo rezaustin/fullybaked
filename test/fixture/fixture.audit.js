@@ -1,4 +1,4 @@
-// The self-test's target: test/fixture/server.js, booted by rez-audit like any app.
+// The self-test's target: test/fixture/server.js, booted by fullybaked like any app.
 export default {
   name: "fixture",
   source: { path: "." },

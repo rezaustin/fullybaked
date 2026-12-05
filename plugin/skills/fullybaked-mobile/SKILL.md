@@ -1,30 +1,30 @@
 ---
-name: rez-audit-mobile
-description: Audit an iOS or Android app — native, React Native, Flutter, MAUI, or a web-view app (Capacitor, Cordova, Ionic) — with rez-audit on the iOS Simulator or an Android device/emulator, then do the manual checks no tool can (VoiceOver/TalkBack order and gestures, Reduce Motion, keyboard over fields, safe areas, rotation, offline, permission prompts, store-review rules). Use when asked to audit, QA, review the accessibility, UX or design of, or "check" a phone or tablet app, a store build, or a TestFlight/Play internal build; or before submitting to the App Store or Google Play.
+name: fullybaked-mobile
+description: Audit an iOS or Android app — native, React Native, Flutter, MAUI, or a web-view app (Capacitor, Cordova, Ionic) — with fullybaked on the iOS Simulator or an Android device/emulator, then do the manual checks no tool can (VoiceOver/TalkBack order and gestures, Reduce Motion, keyboard over fields, safe areas, rotation, offline, permission prompts, store-review rules). Use when asked to audit, QA, review the accessibility, UX or design of, or "check" a phone or tablet app, a store build, or a TestFlight/Play internal build; or before submitting to the App Store or Google Play.
 ---
 
-# rez-audit for mobile apps
+# fullybaked for mobile apps
 
-Two halves: the **measured** half (rez-audit runs it unattended on every screen × light/dark × default/largest text)
+Two halves: the **measured** half (fullybaked runs it unattended on every screen × light/dark × default/largest text)
 and the **manual** half below, which needs a person-like pass with screenshots and the screen reader. Do both; say
 which findings came from which.
 
 ## 1. Set up and run
 
-- Toolkit: `$REZ_AUDIT_HOME`, else `~/Workspace/rez-audit`, else clone `https://github.com/rezaustin/rez-audit`.
+- Toolkit: `$FULLYBAKED_HOME`, else `~/Workspace/fullybaked`, else clone `https://github.com/rezaustin/fullybaked`.
 - iOS: Xcode + a Simulator runtime, and idb (`brew install facebook/fb/idb-companion && pip3 install fb-idb`).
   Build for the Simulator (`xcodebuild -scheme App -sdk iphonesimulator -derivedDataPath build`), or use an
   installed bundle id.
-- Android: platform-tools (`adb`) and a device with USB debugging, or an emulator image (rez-audit boots it
+- Android: platform-tools (`adb`) and a device with USB debugging, or an emulator image (fullybaked boots it
   headless). A debug APK (`./gradlew assembleDebug`) or an installed package.
-- Config: `rez-audit init <name> ios` (or `android`) writes a starter. Add screens by deep link (`open`) and by
+- Config: `fullybaked init <name> ios` (or `android`) writes a starter. Add screens by deep link (`open`) and by
   `steps` that tap what the screen reader calls a control (`{ tap: "Settings" }`), type, go back or wait. If taps
   can't reach a screen, that's a finding: the control's accessible name doesn't match what's on screen.
-- Run in the background: `bun <toolkit>/bin/rez-audit.js <name>.audit.js` (minutes: every screen is relaunched per
+- Run in the background: `bun <toolkit>/bin/fullybaked.js <name>.audit.js` (minutes: every screen is relaunched per
   appearance × text size). `--quick` for one appearance at default text. `--deep` adds the agent review, judged
   against [CHECKLIST.md](CHECKLIST.md).
 - Another session may be driving the same Simulator or emulator. Prefer a device nobody else is using
-  (`app.ios.device`, `app.android.serial`); rez-audit restores appearance and text size when it ends.
+  (`app.ios.device`, `app.android.serial`); fullybaked restores appearance and text size when it ends.
 
 ## 2. Read the measured report
 

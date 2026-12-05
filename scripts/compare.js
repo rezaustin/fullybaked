@@ -1,4 +1,4 @@
-// compare.js — is rez-audit better than all the upstream tools put together? Measure it.
+// compare.js — is fullybaked better than all the upstream tools put together? Measure it.
 //
 // Boots ONE sample instance of the target and runs, each on its own and the way its docs say to use it:
 //   axe-core        injected into every screen × viewport × theme (all WCAG A/AA + 2.2 tags, plus best-practice)
@@ -7,8 +7,8 @@
 //   Lighthouse      the CLI against /, mobile and desktop, signed in
 //   layout script   optional: the app's own layout checker (--layout-script=path; prints "✗ screen · viewport · scale: problem")
 //   baseline audit  optional: a report.json from the app's existing audit script (--baseline=path), same commit
-// then rez-audit itself against a fresh instance of the same commit and seed. Every upstream signal becomes a unit (rule × element/thing ×
-// viewport); coverage = how many units rez-audit reports. False positives are judged the same way for everyone
+// then fullybaked itself against a fresh instance of the same commit and seed. Every upstream signal becomes a unit (rule × element/thing ×
+// viewport); coverage = how many units fullybaked reports. False positives are judged the same way for everyone
 // (WCAG exemptions on the element — disabled, inert, aria-hidden, not rendered, off-screen; inline links for
 // target size; a name from placeholder/title; Lighthouse audits of the local server's transport). Duplicates are
 // items a person reads twice: the same unit again, or the same defect family on the same screen from two checks.
@@ -164,11 +164,11 @@ if (args.baseline && existsSync(args.baseline)) {
   }
 }
 
-// rez-audit on a fresh instance with the same seed: the upstream pass changes server state (a dismissed tour, say),
+// fullybaked on a fresh instance with the same seed: the upstream pass changes server state (a dismissed tour, say),
 // so sharing one instance would hand whichever runs second a different app.
 target.stop(); rmSync(scratch, { recursive: true, force: true });
-log("rez-audit on a fresh, identically seeded instance…");
-const rr = await audit(cfg, { out: join(OUT, "rez-audit"), log: () => {}, repo, screens: args.screens ? args.screens.split(",") : null });
+log("fullybaked on a fresh, identically seeded instance…");
+const rr = await audit(cfg, { out: join(OUT, "fullybaked"), log: () => {}, repo, screens: args.screens ? args.screens.split(",") : null });
 const rez = rr.checks.flatMap(c => c.findings.map(f => ({ ...f, check: c.id })));
 const rezUnits = new Set(rez.flatMap(f => f.units || []));
 const rezImp = [...rezUnits].filter(u => u.startsWith("imp:"));
@@ -186,7 +186,7 @@ for (const [id, t] of Object.entries(T)) {
   const missed = realUnits.filter(u => !covered(u));
   rows.push({ tool: id, note: t.note, reported: t.items.length, distinct: units.size, duplicates: t.items.length - new Set(t.items.map(i => i.units.join(","))).size, falsePositives: fpItems, real: realUnits.length, coveredByRez: realUnits.length - missed.length, missed });
 }
-// rez-audit's own row: what it reports, duplicates across checks (same family, same screen/viewport, different check), and FPs it still presents as warn/fail.
+// fullybaked's own row: what it reports, duplicates across checks (same family, same screen/viewport, different check), and FPs it still presents as warn/fail.
 const loud = rez.filter(f => f.sev !== "info");
 const famSeen = new Map(); let rezCross = 0; const crossPairs = [];
 for (const f of loud) {
@@ -202,16 +202,16 @@ const union = new Set(Object.values(T).flatMap(t => t.items.flatMap(i => i.units
 const unionMissed = [...union].filter(u => !covered(u));
 const rezOnly = rez.filter(f => !(f.units || []).length || f.units.every(u => !union.has(u) && !allFp.has(u)));
 
-const md = [`# rez-audit vs the upstream tools · ${cfg.name} · ${stamp.replace("T", " ")}`, "",
-  `One sample instance, ${rr.checks.length} rez-audit checks. A *unit* is one rule on one element (or one thing) at one viewport. *Real* excludes units judged false positives (WCAG exemptions on the element, inline-link exception, a name from placeholder/title, Lighthouse audits of the local server's transport).`, "",
-  "| Tool | Items reported | Distinct units | Repeats | False positives | Real units | Covered by rez-audit | Missed |", "|---|--:|--:|--:|--:|--:|--:|--:|",
+const md = [`# fullybaked vs the upstream tools · ${cfg.name} · ${stamp.replace("T", " ")}`, "",
+  `One sample instance, ${rr.checks.length} fullybaked checks. A *unit* is one rule on one element (or one thing) at one viewport. *Real* excludes units judged false positives (WCAG exemptions on the element, inline-link exception, a name from placeholder/title, Lighthouse audits of the local server's transport).`, "",
+  "| Tool | Items reported | Distinct units | Repeats | False positives | Real units | Covered by fullybaked | Missed |", "|---|--:|--:|--:|--:|--:|--:|--:|",
   ...rows.map(r => `| ${r.tool} | ${r.reported} | ${r.distinct} | ${r.duplicates} | ${r.falsePositives} | ${r.real} | ${r.coveredByRez} | ${r.missed.length} |`),
   `| **All upstream together** | ${rows.reduce((a, r) => a + r.reported, 0)} | ${new Set(Object.values(T).flatMap(t => t.items.flatMap(i => i.units))).size} | ${rows.reduce((a, r) => a + r.duplicates, 0)} | ${rows.reduce((a, r) => a + r.falsePositives, 0)} | ${union.size} | ${union.size - unionMissed.length} | ${unionMissed.length} |`,
-  `| **rez-audit** | ${rez.length} (${loud.length} fail/warn) | ${rezUnits.size} | ${rezCross} cross-check | ${rezFp} shown as fail/warn | — | **${union.size - unionMissed.length}/${union.size}** | **${unionMissed.length}** |`, "",
-  `rez-audit also reports ${rezOnly.length} findings no upstream tool produced (copy/reading pass, cookies, routes from source, near-duplicate names, layout past-edge, …).`, "",
+  `| **fullybaked** | ${rez.length} (${loud.length} fail/warn) | ${rezUnits.size} | ${rezCross} cross-check | ${rezFp} shown as fail/warn | — | **${union.size - unionMissed.length}/${union.size}** | **${unionMissed.length}** |`, "",
+  `fullybaked also reports ${rezOnly.length} findings no upstream tool produced (copy/reading pass, cookies, routes from source, near-duplicate names, layout past-edge, …).`, "",
   ...(unionMissed.length ? ["## Missed units", "", ...unionMissed.slice(0, 80).map(u => `- \`${u}\``), ""] : ["No upstream unit missed.", ""]),
-  ...(crossPairs.length ? ["## rez-audit findings that share a defect family across checks", "", ...crossPairs.map(p => `- ${p}`), ""] : []),
-  "## rez-audit summary", "", rr.line, ""];
+  ...(crossPairs.length ? ["## fullybaked findings that share a defect family across checks", "", ...crossPairs.map(p => `- ${p}`), ""] : []),
+  "## fullybaked summary", "", rr.line, ""];
 writeFileSync(join(OUT, "comparison.md"), md.join("\n"));
 writeFileSync(join(OUT, "upstream-units.json"), JSON.stringify(Object.fromEntries(Object.entries(T).map(([k, t]) => [k, t.items])), null, 1));
 writeFileSync(join(OUT, "comparison.json"), JSON.stringify({ rows, rez: { reported: rez.length, loud: loud.length, crossDuplicates: rezCross, falsePositivesShown: rezFp, union: union.size, missed: unionMissed, rezOnly: rezOnly.length }, fp: Object.fromEntries(allFp) }, null, 2));

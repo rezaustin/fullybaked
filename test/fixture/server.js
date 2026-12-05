@@ -1,4 +1,4 @@
-// A tiny app with known defects, for rez-audit's self-test. Each planted defect names the check that must catch it.
+// A tiny app with known defects, for fullybaked's self-test. Each planted defect names the check that must catch it.
 const page = (title, body, head = "") => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
 <style>body{font:16px/1.5 system-ui;margin:0;padding:16px;background:#fff;color:#111} @media (prefers-color-scheme:dark){body{background:#111;color:#eee}} a{color:#0645ad} @media (prefers-color-scheme:dark){a{color:#9cf}} button{font:inherit;padding:10px 16px}${head}</style></head><body><main>${body}</main></body></html>`;
 

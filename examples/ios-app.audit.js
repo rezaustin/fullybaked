@@ -1,4 +1,4 @@
-// __NAME__ — rez-audit config for an iOS app on the Simulator. README.md#config has the full list.
+// __NAME__ — fullybaked config for an iOS app on the Simulator. README.md#config has the full list.
 // Needs Xcode and idb (brew install facebook/fb/idb-companion && pip3 install fb-idb).
 
 export default {

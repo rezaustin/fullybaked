@@ -1,12 +1,12 @@
-# rez-audit
+# fullybaked
 
-One audit for web and mobile apps. Point it at a web app (a URL, or a repo it boots for you on sample data), an iOS
+*Formerly rez-audit.* One audit for web and mobile apps. Point it at a web app (a URL, or a repo it boots for you on sample data), an iOS
 app on the Simulator, or an Android app on a device or emulator, and get one report: markdown for people, JSON for
 tools, screenshots of every screen, and an exit code for CI.
 
 It combines the best open-source checkers into one Bun CLI with **no required dependencies**. Chrome is driven over
 the raw DevTools protocol; phones through Xcode's `simctl`, [idb](https://github.com/meta/idb) and `adb`; optional
-tools install themselves at pinned versions into `~/.cache/rez-audit`; nothing is added to the app being audited.
+tools install themselves at pinned versions into `~/.cache/fullybaked`; nothing is added to the app being audited.
 
 ## Audit your own app in 3 commands
 
@@ -14,22 +14,22 @@ You need [Bun](https://bun.sh), plus Google Chrome for a web app, Xcode and idb 
 Android app ([Setup](#setup)).
 
 ```
-git clone https://github.com/rezaustin/rez-audit && cd rez-audit
-bun bin/rez-audit.js init myapp https://your-app.example     # or: init myapp ios / init myapp android
-bun bin/rez-audit.js myapp.audit.js --quick                   # about a minute for a small site
+git clone https://github.com/rezaustin/fullybaked && cd fullybaked
+bun bin/fullybaked.js init myapp https://your-app.example     # or: init myapp ios / init myapp android
+bun bin/fullybaked.js myapp.audit.js --quick                   # about a minute for a small site
 ```
 
 The report is `audit-out/myapp/latest/report.md`. It also writes `report.json` and a screenshot of every screen.
-Drop `--quick` for every theme, larger text sizes and Lighthouse. To have rez-audit boot your app from its repo,
+Drop `--quick` for every theme, larger text sizes and Lighthouse. To have fullybaked boot your app from its repo,
 sign in, list screens, or (on a phone) reach screens by deep link and taps, edit `myapp.audit.js` (see
 [Config](#config)). Exit code 1 means a `fail` finding, so the same command works as a CI gate.
 
 More ways to run it:
 
 ```
-bun bin/rez-audit.js my-web-app.audit.js            # the whole thing
-bun bin/rez-audit.js my-ios-app.audit.js --quick    # one appearance, default text size only
-bun bin/rez-audit.js my-app.audit.js --deep         # plus an agent review (spends Claude tokens)
+bun bin/fullybaked.js my-web-app.audit.js            # the whole thing
+bun bin/fullybaked.js my-ios-app.audit.js --quick    # one appearance, default text size only
+bun bin/fullybaked.js my-app.audit.js --deep         # plus an agent review (spends Claude tokens)
 ```
 
 ## What it checks
@@ -67,7 +67,7 @@ dump can't see is read by hit-testing the screen, the way VoiceOver reaches it.
 Screens are reached by launching, deep links and steps (`{ tap: "Label" }` by accessibility label, scrolling to find
 it; `{ type }`, `{ back }`, `{ wait }`). The run restores the device's appearance and text size when it ends.
 
-The [`rez-audit-mobile` skill](plugin/skills/rez-audit-mobile/SKILL.md) covers what no tool can measure on a phone
+The [`fullybaked-mobile` skill](plugin/skills/fullybaked-mobile/SKILL.md) covers what no tool can measure on a phone
 (VoiceOver/TalkBack order and gestures, Reduce Motion, the keyboard covering fields, safe areas, rotation, offline,
 permission prompts, store-review rules), and how to read the mobile report.
 
@@ -84,9 +84,9 @@ when it wasn't in the previous run; the report lists what was fixed since.
 
 ## Compared with the upstream tools
 
-Measured with [`scripts/compare.js`](scripts/compare.js) on a production single-page web app (26 screens × phone/desktop × light/dark, Dec 5 2026). Each upstream tool ran on its own, the way its docs say to use it: axe-core on every screen × viewport × theme, the five ux-ui-audit probes, impeccable's detector over CDP, the Lighthouse CLI signed in, the app's own layout script, and its existing audit script's report from the same commit. rez-audit then ran on a fresh instance with the same commit and seed. A **unit** is one rule on one element (or one thing) at one viewport. **False positives** are judged the same way for every tool: the element is WCAG-exempt (disabled, inert, `aria-hidden`, not rendered, off-screen), an inline link (target-size exception), named by placeholder/title, or a Lighthouse audit of the local server's transport.
+Measured with [`scripts/compare.js`](scripts/compare.js) on a production single-page web app (26 screens × phone/desktop × light/dark, Dec 5 2026). Each upstream tool ran on its own, the way its docs say to use it: axe-core on every screen × viewport × theme, the five ux-ui-audit probes, impeccable's detector over CDP, the Lighthouse CLI signed in, the app's own layout script, and its existing audit script's report from the same commit. fullybaked then ran on a fresh instance with the same commit and seed. A **unit** is one rule on one element (or one thing) at one viewport. **False positives** are judged the same way for every tool: the element is WCAG-exempt (disabled, inert, `aria-hidden`, not rendered, off-screen), an inline link (target-size exception), named by placeholder/title, or a Lighthouse audit of the local server's transport.
 
-| Tool | Items reported | Distinct units | Repeats | False positives | Real units | Covered by rez-audit |
+| Tool | Items reported | Distinct units | Repeats | False positives | Real units | Covered by fullybaked |
 |---|--:|--:|--:|--:|--:|--:|
 | axe-core | 9 | 3 | 6 | 0 | 3 | 3 (100%) |
 | ux-ui-audit probes | 2,706 | 713 | 1,993 | 116 | 703 | 702 (99.9%) |
@@ -95,11 +95,11 @@ Measured with [`scripts/compare.js`](scripts/compare.js) on a production single-
 | the app's layout script | 0 | 0 | 0 | 0 | 0 | — (clean) |
 | the app's audit script | 28 | 27 | 1 | 0 | 27 | 27 (100%) |
 | **All upstream together** | **2,828** | 764 | 2,063 | 116 | **754** | — |
-| **rez-audit** | **481** (160 fail/warn) | 756 | **0** across checks | **1**¹ | — | **753 / 754** |
+| **fullybaked** | **481** (160 fail/warn) | 756 | **0** across checks | **1**¹ | — | **753 / 754** |
 
-- **Superset:** 753 of 754 real upstream units. The one left is a row inside a collapsible group the app remembers per browser: it was open in the upstream browser and shut in rez-audit's.²
+- **Superset:** 753 of 754 real upstream units. The one left is a row inside a collapsible group the app remembers per browser: it was open in the upstream browser and shut in fullybaked's.²
 - **One sixth of the reading:** 481 items instead of 2,828, because repeats across screens, viewports and themes merge into one finding, lead lists group per screen, and the same defect from two engines becomes one finding (axe + probe on the same element → axe's finding with the probe's measurement as evidence; impeccable's low-contrast/tiny-text/skipped-heading fold into the matching axe or probe finding; probe overflow into layout's).
-- **False positives:** the 116 upstream ones are shown as `info` with the reason (`exempt: disabled`, `its label is the tap target`…), never as fail/warn. ¹ The one left was rendered in rez-audit's run and not in the upstream run (UI state), so it may be real.
+- **False positives:** the 116 upstream ones are shown as `info` with the reason (`exempt: disabled`, `its label is the tap target`…), never as fail/warn. ¹ The one left was rendered in fullybaked's run and not in the upstream run (UI state), so it may be real.
 - **23 findings no upstream tool produced:** a link to another site that answered 404 to link checkers, a form running past the right edge at 2× text, copy findings (plural templates, near-duplicate names, clipped text), cookie flags, and routes declared in source.
 
 Re-run it on your own app: `bun scripts/compare.js my-app.audit.js [--layout-script=<clone>/scripts/check.js] [--baseline=<existing audit report.json>]`.
@@ -109,7 +109,7 @@ Re-run it on your own app: `bun scripts/compare.js my-app.audit.js [--layout-scr
 ### Mobile
 
 There's no single upstream tool to beat on phones: Apple's Accessibility Inspector and Google's Accessibility Scanner
-are interactive apps you point at one screen at a time. rez-audit runs their core checks (names, target sizes,
+are interactive apps you point at one screen at a time. fullybaked runs their core checks (names, target sizes,
 contrast, text scaling) unattended on every screen × appearance × text size, adds layout-at-largest-text, copy,
 crashes and launch time, and reads web-view content on iOS that a plain tree dump misses. Checked against the stock
 Settings apps on iOS 27 and Android 17 and against a Capacitor app; `test/mobile.test.js` plants each defect and
@@ -118,13 +118,13 @@ confirms it's caught without a device.
 ## Setup
 
 1. [Bun](https://bun.sh) ≥ 1.1.
-2. `git clone https://github.com/rezaustin/rez-audit && cd rez-audit && bun bin/rez-audit.js install`
-   (installs axe-core and Lighthouse at the pinned versions into `~/.cache/rez-audit/npm`).
+2. `git clone https://github.com/rezaustin/fullybaked && cd fullybaked && bun bin/fullybaked.js install`
+   (installs axe-core and Lighthouse at the pinned versions into `~/.cache/fullybaked/npm`).
 3. For web apps: Google Chrome (or set `CHROME=/path/to/chrome`).
 4. For iOS apps: Xcode with a Simulator runtime, and idb:
    `brew install facebook/fb/idb-companion && pip3 install fb-idb`.
 5. For Android apps: the Android SDK platform-tools (`adb`) and either a device with USB debugging or an emulator
-   image (rez-audit boots it headless if nothing is connected). `ANDROID_HOME` is honoured.
+   image (fullybaked boots it headless if nothing is connected). `ANDROID_HOME` is honoured.
 6. Optional: the [impeccable](https://github.com/pbakaus/impeccable) skill at `~/.claude/skills/impeccable`
    (design check; skipped if absent), `brew install gitleaks` (secrets check), `gh auth login` (scout),
    Claude Code signed in (`--deep`).
@@ -136,7 +136,7 @@ No Node needed; everything runs under Bun.
 ## Usage
 
 ```
-rez-audit [run] <config>        run every layer
+fullybaked [run] <config>        run every layer
     --quick                     first theme only, no larger text, no Lighthouse
     --deep                      plus the agent review
     --only=axe,probes           just these checks   (web: tests layout axe probes focus copy impeccable routes headers secrets lighthouse;
@@ -149,11 +149,11 @@ rez-audit [run] <config>        run every layer
     --out=dir                   report folder (default ./audit-out/<name>)
     --scout [--apply]           also re-rank the toolset
     --fail-on=fail|warn|never   exit-code threshold (default fail)
-rez-audit scout [config] [--apply]
-rez-audit init <name> [url|ios|android]   write a starter <name>.audit.js
-rez-audit tools                 the registry and what's installed
-rez-audit install               install the pinned tools
-rez-audit self-test
+fullybaked scout [config] [--apply]
+fullybaked init <name> [url|ios|android]   write a starter <name>.audit.js
+fullybaked tools                 the registry and what's installed
+fullybaked install               install the pinned tools
+fullybaked self-test
 ```
 
 Output: `audit-out/<name>/<time>/` with `report.md`, `report.json`, `shots/`, `copy.txt`, Lighthouse JSON, and
@@ -165,7 +165,7 @@ run itself broke.
 One file per app, `<name>.audit.js` (JS, so it can hold functions) or `.json`. A web app needs `url` or `boot`; a
 mobile app needs `platform` and `app`. Examples: [`examples/web-app.audit.js`](examples/web-app.audit.js),
 [`examples/ios-app.audit.js`](examples/ios-app.audit.js), [`examples/android-app.audit.js`](examples/android-app.audit.js);
-`rez-audit init` writes a starter.
+`fullybaked init` writes a starter.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -252,13 +252,13 @@ Measured on a 26-screen staff web app (26 screens × phone/desktop × light/dark
 
 ## For agents (Claude Code)
 
-`plugin/` is a Claude Code plugin with two skills (`rez-audit` for running and reading any audit,
-`rez-audit-mobile` for phone apps and the manual checks tools can't do) and an `/audit` slash command. This repo is
+`plugin/` is a Claude Code plugin with two skills (`fullybaked` for running and reading any audit,
+`fullybaked-mobile` for phone apps and the manual checks tools can't do) and an `/audit` slash command. This repo is
 also a plugin marketplace:
 
 ```
-claude plugin marketplace add rezaustin/rez-audit
-claude plugin install rez-audit@rez-audit
+claude plugin marketplace add rezaustin/fullybaked
+claude plugin install fullybaked@fullybaked
 ```
 
 Then `/audit` (or `/audit my-app.audit.js --quick`) runs it in the background and replies with the totals, what's
@@ -275,7 +275,7 @@ is a normal change: a check in `src/audit.js`, status `active`.
 
 ## Credits
 
-| Tool | Stars (Dec 5 2026) | Licence | How rez-audit uses it |
+| Tool | Stars (Dec 5 2026) | Licence | How fullybaked uses it |
 |---|--:|---|---|
 | [pbakaus/impeccable](https://github.com/pbakaus/impeccable) | 122k | Apache-2.0 | called (its detector binary) |
 | [microsoft/playwright](https://github.com/microsoft/playwright) | 102k | Apache-2.0 | candidate (not used; raw CDP instead) |

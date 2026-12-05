@@ -75,7 +75,7 @@ export async function agentReview({ OUT, cfg, repo, log }) {
   const mobile = cfg.platform === "ios" || cfg.platform === "android";
   const guideFiles = [];
   // Phones are judged against the mobile checklist (Apple HIG, Material 3, WCAG on mobile) in both modes.
-  if (mobile) { copyFileSync(join(ROOT, "plugin/skills/rez-audit-mobile/CHECKLIST.md"), join(AG, "mobile-checklist.md")); guideFiles.push("mobile-checklist.md"); }
+  if (mobile) { copyFileSync(join(ROOT, "plugin/skills/fullybaked-mobile/CHECKLIST.md"), join(AG, "mobile-checklist.md")); guideFiles.push("mobile-checklist.md"); }
   if (a.guides === "full") {
     const guide = mobile ? "" : await fetch(VERCEL).then(r => (r.ok ? r.text() : ""), () => "");
     if (guide && !mobile) { writeFileSync(join(AG, "vercel-guidelines.md"), guide); guideFiles.push("vercel-guidelines.md"); }

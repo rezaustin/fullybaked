@@ -1,7 +1,7 @@
 # Mobile app checklist
 
 What a mobile audit covers, from WCAG 2.2 (as applied to native apps by W3C's mobile guidance), Apple's Human Interface
-Guidelines and Material Design 3. **M** = rez-audit measures it; **R** = review the screenshots and copy; **D** = needs
+Guidelines and Material Design 3. **M** = fullybaked measures it; **R** = review the screenshots and copy; **D** = needs
 the device in hand (screen reader, gestures, settings).
 
 ## Perceivable

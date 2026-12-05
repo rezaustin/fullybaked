@@ -8,7 +8,7 @@ import { createServer } from "node:net";
 import { fill } from "./config.js";
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-export const CACHE = process.env.REZ_AUDIT_CACHE || join(homedir(), ".cache/rez-audit");
+export const CACHE = process.env.FULLYBAKED_CACHE || join(homedir(), ".cache/fullybaked");
 
 const sh = (cmd, opts = {}) => {
   const r = Bun.spawnSync(cmd, { stdout: "pipe", stderr: "pipe", ...opts });
@@ -59,7 +59,7 @@ export function resolveSource(cfg, override) {
 export async function startTarget(cfg, { repo, log = () => {} }) {
   if (cfg.url) return { base: cfg.url.replace(/\/$/, ""), repo, work: null, vars: { repo }, stop() {}, logs: () => "" };
   const b = cfg.boot;
-  const work = mkdtempSync(join(tmpdir(), "rez-audit-"));
+  const work = mkdtempSync(join(tmpdir(), "fullybaked-"));
   const port = await freePort(cfg.avoidPorts);
   const base = `http://127.0.0.1:${port}`;
   const vars = { repo, work, port, bun: process.execPath, home: homedir() };

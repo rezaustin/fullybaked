@@ -1,5 +1,5 @@
-// __NAME__ — rez-audit config for an Android app on a device or emulator. README.md#config has the full list.
-// Needs the Android SDK platform-tools (adb). With nothing connected, rez-audit boots an emulator image headless.
+// __NAME__ — fullybaked config for an Android app on a device or emulator. README.md#config has the full list.
+// Needs the Android SDK platform-tools (adb). With nothing connected, fullybaked boots an emulator image headless.
 
 export default {
   name: "__NAME__",

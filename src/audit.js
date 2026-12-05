@@ -65,7 +65,7 @@ export async function audit(cfg, opts = {}) {
   const checks = [];
   const mk = (id, title, need) => { const c = new Check(id, title, need); checks.push(c); return c; };
   const done = c => finish(c, cfg, log);
-  log(`rez-audit: ${cfg.name} → ${relative(process.cwd(), OUT) || OUT}`);
+  log(`fullybaked: ${cfg.name} → ${relative(process.cwd(), OUT) || OUT}`);
 
   let repo = null;
   try { repo = resolveSource(cfg, opts.repo); } catch (e) { log(`source: ${e.message}`); }
@@ -127,7 +127,7 @@ export async function audit(cfg, opts = {}) {
     try {
       ensureNpmTools(reg, log);
       target = await startTarget(cfg, { repo, log });
-      scratch = mkdtempSync(join(tmpdir(), "rez-audit-chrome-"));
+      scratch = mkdtempSync(join(tmpdir(), "fullybaked-chrome-"));
       page = await launch({ profile: join(scratch, "profile") });
       const base = target.base;
       let ctx = { screen: "sign-in", viewport: "", theme: "" };
@@ -445,7 +445,7 @@ export async function audit(cfg, opts = {}) {
 
   const delta = diff(checks, prev, opts.screens?.length || opts.changed ? new Set(screensSeen.map(s => (mobileMeta ? s : screenName(s)))) : null);
   if (mobileMeta) screensSeen = mobileMeta.screens;
-  const meta = { name: cfg.name, stamp, commit, platform: cfg.platform || "web", ...(mobileMeta ? { device: mobileMeta.device } : {}), screens: mobileMeta ? mobileMeta.screens : screensSeen.map(screenName), config: cfg.file, tool: `rez-audit ${JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version}`, viewports: mobileMeta ? [mobileMeta.device] : cfg.viewports.map(v => v.name), themes: quick ? cfg.themes.slice(0, 1) : cfg.themes, textScales: mobileMeta ? mobileMeta.sizes : quick ? [1] : cfg.textScales };
+  const meta = { name: cfg.name, stamp, commit, platform: cfg.platform || "web", ...(mobileMeta ? { device: mobileMeta.device } : {}), screens: mobileMeta ? mobileMeta.screens : screensSeen.map(screenName), config: cfg.file, tool: `fullybaked ${JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version}`, viewports: mobileMeta ? [mobileMeta.device] : cfg.viewports.map(v => v.name), themes: quick ? cfg.themes.slice(0, 1) : cfg.themes, textScales: mobileMeta ? mobileMeta.sizes : quick ? [1] : cfg.textScales };
   let review = null;
   if (opts.deep) { writeReport(OUT, meta, checks, delta); review = await agentReview({ OUT, cfg, repo, log }); if (review?.check) { checks.push(review.check); } }
   const result = writeReport(OUT, meta, checks, delta, review);

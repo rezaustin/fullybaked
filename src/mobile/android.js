@@ -102,8 +102,8 @@ export async function androidDriver(cfg, log) {
     },
     async open(url) { A("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url, pkg); await sleep(1000 + cfg.waitMs); },
     tree() {
-      A("shell", "uiautomator", "dump", "/sdcard/rez-audit-ui.xml");
-      const xml = A("exec-out", "cat", "/sdcard/rez-audit-ui.xml").out;
+      A("shell", "uiautomator", "dump", "/sdcard/fullybaked-ui.xml");
+      const xml = A("exec-out", "cat", "/sdcard/fullybaked-ui.xml").out;
       // Another app's "isn't responding" dialog (common on a cold emulator) covers ours: wait it out and look again.
       const anr = xml.match(/text="([^"]*) isn(?:'|&apos;)t responding"/);
       if (anr && !anr[1].includes(pkg) && !d._anrTries) { d._anrTries = 1; const w = xml.match(/resource-id="android:id\/aerr_wait"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/); if (w) { A("shell", "input", "tap", String((+w[1] + +w[3]) >> 1), String((+w[2] + +w[4]) >> 1)); Bun.sleepSync(800); d._anrTries = 0; return d.tree(); } }

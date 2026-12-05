@@ -1,5 +1,5 @@
 {
-  "about": "rez-audit's toolset. status: active = runs every time; optional = runs with a flag; candidate = the scout found it and it isn't wired in yet; retired = dropped, kept so the scout doesn't suggest it again. kind: builtin (code in src/checks), vendored (copied under vendor/ with its licence), npm (pinned, installed into the cache by `rez-audit install`), bin (an external binary, called if present), agent (claude -p). `rez-audit scout` re-reads this file, re-checks every tool's GitHub stars, npm downloads and last push, and searches for better ones against the needs below; --apply bumps pins and lists the top new projects as candidates.",
+  "about": "fullybaked's toolset. status: active = runs every time; optional = runs with a flag; candidate = the scout found it and it isn't wired in yet; retired = dropped, kept so the scout doesn't suggest it again. kind: builtin (code in src/checks), vendored (copied under vendor/ with its licence), npm (pinned, installed into the cache by `fullybaked install`), bin (an external binary, called if present), agent (claude -p). `fullybaked scout` re-reads this file, re-checks every tool's GitHub stars, npm downloads and last push, and searches for better ones against the needs below; --apply bumps pins and lists the top new projects as candidates.",
   "needs": [
     {
       "id": "a11y",
@@ -247,7 +247,7 @@
       "status": "candidate",
       "kind": "bin",
       "repo": "mobile-dev-inc/Maestro",
-      "why": "Scripted flows across both platforms (YAML); rez-audit's own steps cover taps by label, typing and deep links without Java"
+      "why": "Scripted flows across both platforms (YAML); fullybaked's own steps cover taps by label, typing and deep links without Java"
     },
     {
       "id": "knip",

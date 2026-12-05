@@ -12,7 +12,7 @@ import { Check, finish, diff } from "../src/findings.js";
 import { freePort } from "../src/target.js";
 import { findChrome } from "../src/chrome.js";
 
-const out = mkdtempSync(join(tmpdir(), "rez-audit-test-"));
+const out = mkdtempSync(join(tmpdir(), "fullybaked-test-"));
 let r, byCheck, all;
 const has = (check, rule, screen) => (byCheck[check] || []).some(f => (!rule || f.rule === rule) && (!screen || (f.screens || []).includes(screen) || f.where.includes(screen)));
 
@@ -128,7 +128,7 @@ test("screens that all show the same words warn (a redirect, sign-in wall or err
 });
 
 test("--changed picks the screens a change names; shared files mean every screen", () => {
-  const repo = mkdtempSync(join(tmpdir(), "rez-audit-git-"));
+  const repo = mkdtempSync(join(tmpdir(), "fullybaked-git-"));
   const git = (...a) => Bun.spawnSync(["git", "-C", repo, ...a], { env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" } });
   git("init", "-q"); Bun.write(join(repo, "tasks.js"), "a"); Bun.spawnSync(["sleep", "0.1"]);
   writeFileSync(join(repo, "tasks.js"), "a"); writeFileSync(join(repo, "app.css"), "a"); git("add", "-A"); git("commit", "-qm", "x");
