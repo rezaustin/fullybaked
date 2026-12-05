@@ -180,7 +180,17 @@
       "repo": "gitleaks/gitleaks",
       "licence": "MIT",
       "bin": "gitleaks",
-      "why": "Secret scan of the source when installed (brew install gitleaks); skipped otherwise"
+      "why": "Secret scan of the source; fullybaked install fetches the pinned release into the cache (checksum-verified)",
+      "version": "8.30.1",
+      "download": {
+        "url": "https://github.com/gitleaks/gitleaks/releases/download/v{version}/gitleaks_{version}_{platform}.tar.gz",
+        "sha256": {
+          "darwin_arm64": "b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5",
+          "darwin_x64": "dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709",
+          "linux_arm64": "e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080",
+          "linux_x64": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+        }
+      }
     },
     {
       "id": "idb",
@@ -191,7 +201,18 @@
       "licence": "MIT",
       "bin": "idb",
       "platform": "ios",
-      "why": "The iOS Simulator's accessibility tree (what VoiceOver reads), taps and swipes; hit-testing reaches inside web views. brew install facebook/fb/idb-companion && pip3 install fb-idb"
+      "why": "The iOS Simulator's accessibility tree (what VoiceOver reads), taps and swipes; hit-testing reaches inside web views. fullybaked install fetches idb_companion (checksum-verified) and fb-idb into a private Python venv in the cache",
+      "version": "1.8.0",
+      "download": {
+        "url": "https://github.com/facebook/idb/releases/download/v{version}/idb-companion.macos-arm64.tar.gz",
+        "sha256": {
+          "darwin_arm64": "0c6712efea15926e163160bce2295c02a01dd26b2e488089536e2f18028c4c3a"
+        }
+      },
+      "pip": {
+        "py310": "fb-idb==1.7.7",
+        "py39": "fb-idb==1.1.7"
+      }
     },
     {
       "id": "simctl",

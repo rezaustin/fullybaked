@@ -5,12 +5,12 @@ app on the Simulator, or an Android app on a device or emulator, and get one rep
 tools, screenshots of every screen, and an exit code for CI.
 
 It combines the best open-source checkers into one Bun CLI with **no required dependencies**. Chrome is driven over
-the raw DevTools protocol; phones through Xcode's `simctl`, [idb](https://github.com/meta/idb) and `adb`; optional
+the raw DevTools protocol; phones through Xcode's `simctl`, [idb](https://github.com/meta/idb) and `adb`; the other
 tools install themselves at pinned versions into `~/.cache/fullybaked`; nothing is added to the app being audited.
 
 ## Audit your own app in 3 commands
 
-You need [Bun](https://bun.sh), plus Google Chrome for a web app, Xcode and idb for an iOS app, or `adb` for an
+You need [Bun](https://bun.sh), plus Google Chrome for a web app, Xcode for an iOS app, or `adb` for an
 Android app ([Setup](#setup)).
 
 ```
@@ -46,7 +46,7 @@ bun bin/fullybaked.js my-app.audit.js --deep         # plus an agent review (spe
 | | `impeccable` | design anti-patterns on the rendered page (over the same CDP session) and in the source | impeccable |
 | | `routes` | every visible same-origin link plus routes found in source: 5xx, 404, slow, PDFs served as HTML; links to other sites that 404; pages that answer HEAD differently from GET | built in |
 | | `headers` | CSP (and unsafe-inline without nonces), nosniff, referrer, framing, HSTS, Permissions-Policy, cookie HttpOnly/SameSite/Secure; with `headers.urls`, production is the truth and the booted dev server's header findings drop to info | built in |
-| | `secrets` | gitleaks over the source, when installed | gitleaks |
+| | `secrets` | gitleaks over the source | gitleaks |
 | | `lighthouse` | performance, accessibility, best practices, SEO, attached to the same signed-in Chrome | Lighthouse |
 | | `flows` | everyday jobs walked like a person on a phone: real taps at each control's centre (an overlay in the way is caught), typing into the focused field, then an expectation. Per job: done or broken, taps and fields against a budget, the first visible response to each tap in ms, tapped controls under 44px, thumb reach of the finishing tap; `flows.json` and a shot per job | built in |
 | reading pass | `copy` | error pages served as 200 (`Fatal error`, `Uncaught …Exception`, tracebacks, stack traces), screens that all show the same words (a redirect, sign-in wall or error page), leaked `undefined`/`NaN`/`[object Object]`, template leaks, lorem ipsum/TODO, doubled words, "1 items", ambiguous dates, clipped text, case drift, near-duplicate names across screens, dead-end empty states; every screen's words saved to `copy.txt` | ux-ui-audit LTR probe + built in |
@@ -125,14 +125,17 @@ confirms it's caught without a device.
 
 1. [Bun](https://bun.sh) ≥ 1.1.
 2. `git clone https://github.com/rezaustin/fullybaked && cd fullybaked && bun bin/fullybaked.js install`
-   (installs axe-core and Lighthouse at the pinned versions into `~/.cache/fullybaked/npm`).
+   installs every tool at a pinned version into `~/.cache/fullybaked`: axe-core and Lighthouse, gitleaks, and on a
+   Mac with Xcode idb (idb_companion plus fb-idb in a private Python venv). Downloads are checked against pinned
+   sha256 sums; nothing goes into Homebrew, pip --user or the app. Copies you already have are used instead. An
+   audit that finds one missing fetches it itself.
 3. For web apps: Google Chrome (or set `CHROME=/path/to/chrome`).
-4. For iOS apps: Xcode with a Simulator runtime, and idb:
-   `brew install facebook/fb/idb-companion && pip3 install fb-idb`.
+4. For iOS apps: Xcode with a Simulator runtime. (Intel Macs: `brew install facebook/fb/idb-companion`, since idb
+   ships its companion for Apple silicon only.)
 5. For Android apps: the Android SDK platform-tools (`adb`) and either a device with USB debugging or an emulator
    image (fullybaked boots it headless if nothing is connected). `ANDROID_HOME` is honoured.
 6. Optional: the [impeccable](https://github.com/pbakaus/impeccable) skill at `~/.claude/skills/impeccable`
-   (design check; skipped if absent), `brew install gitleaks` (secrets check), `gh auth login` (scout),
+   (design check; skipped if absent), `gh auth login` (scout),
    Claude Code signed in (`--deep`).
 7. `bun test` — the self-test boots a fixture web app with planted defects and runs the mobile checks on planted
    trees and screenshots.
@@ -312,10 +315,10 @@ is a normal change: a check in `src/audit.js`, status `active`.
 | [pbakaus/impeccable](https://github.com/pbakaus/impeccable) | 122k | Apache-2.0 | called (its detector binary) |
 | [microsoft/playwright](https://github.com/microsoft/playwright) | 102k | Apache-2.0 | candidate (not used; raw CDP instead) |
 | [ChromeDevTools/chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp) | 61k | Apache-2.0 | candidate |
-| [meta/idb](https://github.com/meta/idb) | 5k | MIT | called: the iOS Simulator's accessibility tree, taps, swipes |
+| [meta/idb](https://github.com/meta/idb) | 5k | MIT | called (pinned 1.8.0): the iOS Simulator's accessibility tree, taps, swipes |
 | [Android SDK platform-tools](https://developer.android.com/tools/releases/platform-tools) (adb, uiautomator) | — | Apache-2.0 | called: the Android tree, screenshots, dark theme, font scale, launch timing |
 | Xcode `simctl` | — | Apple | called: Simulator install, launch, links, screenshots, appearance, Dynamic Type |
-| [gitleaks/gitleaks](https://github.com/gitleaks/gitleaks) | 32k | MIT | called when installed |
+| [gitleaks/gitleaks](https://github.com/gitleaks/gitleaks) | 32k | MIT | called (pinned 8.30.1) |
 | [GoogleChrome/lighthouse](https://github.com/GoogleChrome/lighthouse) | 31k | Apache-2.0 | called (pinned 13.7.0) |
 | [mobile-dev-inc/Maestro](https://github.com/mobile-dev-inc/Maestro) | 17k | Apache-2.0 | candidate (scripted flows; needs Java) |
 | [webpro-nl/knip](https://github.com/webpro-nl/knip) | 13k | ISC | candidate |

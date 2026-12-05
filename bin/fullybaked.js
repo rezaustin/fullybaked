@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { loadConfig } from "../src/config.js";
 import { audit, latestReport, ALL } from "../src/audit.js";
 import { scout } from "../src/scout.js";
-import { readRegistry, ensureNpmTools, binPath, ROOT } from "../src/tools.js";
+import { readRegistry, ensureNpmTools, ensureGitleaks, ensureIdb, binPath, ROOT } from "../src/tools.js";
 import { findChrome } from "../src/chrome.js";
 import { iosReady, findIdb } from "../src/mobile/ios.js";
 import { sdkTool } from "../src/mobile/android.js";
@@ -34,7 +34,7 @@ const HELP = `fullybaked — one audit for web, iOS and Android apps
   fullybaked scout [config] [--apply]   re-check the toolset against GitHub/npm and the app's needs
   fullybaked init <name> [url|ios|android]  write <name>.audit.js, a starter config for a web, iOS or Android app
   fullybaked tools                      the registry and what's installed
-  fullybaked install                    install the pinned optional tools into the cache
+  fullybaked install [--ios]            install every pinned tool into the cache (axe, Lighthouse, gitleaks, idb on a Mac)
   fullybaked self-test                  run the toolkit's own tests (a fixture web app and planted mobile trees)`;
 
 const log = (...a) => console.log(...a);
@@ -47,12 +47,23 @@ try {
     process.exit(r.exitCode);
   }
 
-  if (cmd === "install") { ensureNpmTools(readRegistry(), log); log("✓ tools installed"); process.exit(0); }
+  if (cmd === "install") {
+    // Everything an audit can use, pinned, into ~/.cache/fullybaked. idb only where iOS audits can run (a Mac with
+    // Xcode), or with --ios to insist; a step that can't run says why and the rest still installs.
+    const reg = readRegistry(), notes = [];
+    ensureNpmTools(reg, log);
+    log(`gitleaks: ${await ensureGitleaks(reg, log)}`);
+    if (iosReady() || flags.ios) try { log(await ensureIdb(reg, log)); } catch (e) { notes.push(e.message); }
+    else log("idb: skipped (no Xcode; iOS audits need a Mac with Xcode)");
+    for (const n of notes) log(`⚠ ${n}`);
+    log(notes.length ? "✓ tools installed, except the above" : "✓ tools installed");
+    process.exit(0);
+  }
 
   if (cmd === "tools") {
     const reg = readRegistry();
     log(`Chrome: ${findChrome() || "not found (set CHROME)"}`);
-    log(`iOS Simulator: ${iosReady() ? "xcrun simctl" : "not available (needs Xcode on a Mac)"} · idb: ${findIdb() || "not found (brew install facebook/fb/idb-companion && pip3 install fb-idb)"}`);
+    log(`iOS Simulator: ${iosReady() ? "xcrun simctl" : "not available (needs Xcode on a Mac)"} · idb: ${findIdb() || "not found (fullybaked install)"}`);
     log(`Android: adb ${sdkTool("adb") || "not found (Android SDK platform-tools; set ANDROID_HOME)"} · emulator ${sdkTool("emulator") || "not found"}`);
     for (const t of reg.tools) log(`${t.status.padEnd(9)} ${t.id.padEnd(20)} ${t.kind.padEnd(8)} ${t.need.padEnd(10)} ${t.version || ""}${t.kind === "bin" ? (binPath(t) ? "  installed" : "  not installed") : ""}`);
     process.exit(0);
