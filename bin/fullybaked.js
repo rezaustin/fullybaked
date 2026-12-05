@@ -23,6 +23,8 @@ const HELP = `fullybaked — one audit for web, iOS and Android apps
   fullybaked [run] <config>      run every layer, write audit-out/<name>/<time>/report.md (+ .json, shots/, copy.txt)
       --quick                   first theme only, no larger text, no Lighthouse
       --deep                    plus the agent review (claude -p; spends tokens)
+      --thorough                the agent review at full-critique depth: Opus, full guides, whole docs, every
+                                screen, up to 100 findings (~$3–8; run monthly)
       --only=axe,probes,...     just these checks (${ALL.join(", ")})
       --skip=lighthouse,...     all but these
       --screens=home,tasks      just these screens
@@ -91,7 +93,7 @@ try {
   const lastScout = existsSync(outRoot) ? readdirSync(outRoot).filter(f => /^scout-.*\.json$/.test(f)).sort().pop() : null;
   const weekly = cfg.scoutWeekly && (!lastScout || (Date.now() - Date.parse(lastScout.slice(6, 16))) / 864e5 >= 7);
   const r = await audit(cfg, {
-    log, quick: !!flags.quick, deep: !!flags.deep, only: list(flags.only), skip: list(flags.skip), screens: list(flags.screens), changed: !!flags.changed,
+    log, quick: !!flags.quick, deep: !!flags.deep, thorough: !!flags.thorough, only: list(flags.only), skip: list(flags.skip), screens: list(flags.screens), changed: !!flags.changed,
     repo: typeof flags.repo === "string" ? flags.repo : null, out: outRoot, scout: !!flags.scout || weekly, apply: !!flags.apply,
   });
   const failOn = flags["fail-on"] || "fail";

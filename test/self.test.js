@@ -2,7 +2,7 @@
 // target is booted, run every offline layer, and check each planted defect is caught — and the clean page stays clean.
 
 import { test, expect, beforeAll, afterAll } from "bun:test";
-import { mkdtempSync, rmSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { loadConfig, fill } from "../src/config.js";
@@ -71,6 +71,14 @@ test("copy: leaked undefined, plural, lorem ipsum, doubled word; '1 items' repor
 });
 
 test("routes: 500 fails, 404 warns, a .pdf served as HTML warns", () => {
+  // Visual craft: a faint dot, a colour-only "late" row, a cut-off heading, and pinch-zoom blocked only on iPhone.
+  for (const rule of ["shape-contrast-1.4.11", "colour-only-status-1.4.1", "cut-off-text"]) expect([rule, has("craft", rule, "home")]).toEqual([rule, true]);
+  expect(byCheck.craft.some(f => f.sev !== "info" && (f.screens || []).includes("good"))).toBe(false);
+  const zoom = byCheck.craft.find(f => f.rule === "zoom-blocked-1.4.4");
+  expect(zoom.sev).toBe("fail"); expect(zoom.text).toMatch(/iPhone/); expect(zoom.text).not.toMatch(/desktop,|Android/);
+  // Source patterns: the confirm() and the role=button span, each one finding with file:line.
+  expect(byCheck.source.find(f => f.rule === "native-dialog").evidence).toMatch(/server\.js:\d+/);
+  expect(byCheck.source.some(f => f.rule === "fake-button")).toBe(true);
   expect(byCheck.routes.find(f => f.where === "/boom").sev).toBe("fail");
   expect(byCheck.routes.find(f => f.where === "/missing").sev).toBe("warn");
   expect(byCheck.routes.find(f => f.where === "/print/report.pdf").text).toMatch(/text\/html/);
@@ -176,10 +184,36 @@ test("an error page served with 200 fails the copy check; a labelled field in a 
   expect((byCheck.probes || []).some(f => f.rule === "name-4.1.2" && f.sev !== "info" && (f.screens || []).includes("good"))).toBe(false);
 });
 
+test("two addresses showing one screen warn as a silent fallback", () => {
+  const c = new Check("copy", "Copy"); identicalScreens(new Map([["calendar", "Dec 7 Service"], ["event_42", "Dec 7 Service"], ["tasks", "Tasks"]]), c);
+  expect(finish(c, {}).findings[0].text).toMatch(/event_42 shows exactly what calendar shows.*falls back/);
+});
+
+test("zoomBlocked reads maximum-scale and user-scalable", async () => {
+  const { zoomBlocked } = await import("../src/craft.js");
+  expect(zoomBlocked("width=device-width,initial-scale=1")).toBe("");
+  expect(zoomBlocked("width=device-width, maximum-scale=1")).toBe("maximum-scale=1");
+  expect(zoomBlocked("width=device-width, user-scalable=no")).toBe("user-scalable=no");
+  expect(zoomBlocked("width=device-width, maximum-scale=5")).toBe("");
+});
+
+test("the source scan counts a habit once, with places", async () => {
+  const { scanSource } = await import("../src/source-scan.js");
+  const d = mkdtempSync(join(tmpdir(), "fullybaked-src-"));
+  mkdirSync(join(d, "public")); mkdirSync(join(d, "public/vendor"));
+  writeFileSync(join(d, "public/app.js"), 'if (confirm("Sure?")) x();\n// confirm("in a comment")\nel.innerHTML = `<span title="Late">!</span><div onclick="go()">Go</div>`;\nalert("hi");\n');
+  writeFileSync(join(d, "public/vendor/lib.js"), 'confirm("vendored")');
+  const f = Object.fromEntries(scanSource(d, ["public"]).map(x => [x.rule, x]));
+  expect(f["native-dialog"].count).toBe(2);
+  expect(f["native-dialog"].evidence).toBe("public/app.js:1, public/app.js:4");
+  expect(f["hover-tooltip"].count).toBe(1);
+  expect(f["click-on-div"].count).toBe(1);
+});
+
 test("screens that all show the same words warn (a redirect, sign-in wall or error page)", () => {
   const c = new Check("copy", "Copy"); identicalScreens(new Map([["a", "Sign in"], ["b", "Sign in"], ["c", "Sign in"]]), c);
   expect(finish(c, {}).findings[0]).toMatchObject({ sev: "warn", rule: "identical-screens" });
-  const d = new Check("copy", "Copy"); identicalScreens(new Map([["a", "Home"], ["b", "Tasks"], ["c", "Home"]]), d);
+  const d = new Check("copy", "Copy"); identicalScreens(new Map([["a", "Home"], ["b", "Tasks"], ["c", "Tasks-2"]]), d);
   expect(finish(d, {}).findings.length).toBe(0);
 });
 

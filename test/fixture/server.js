@@ -16,6 +16,11 @@ const bad = page("Broken", `
   <button class="nofocus">Save</button>                                          <!-- focus focus-visible-2.4.7 -->
   <pre>Fatal error: Uncaught PDOException: SQLSTATE[HY000]: no such table: posts in /app/db.php:12</pre>  <!-- copy server-error-text (an error page served as 200) -->
   <script>console.error("planted console error")</script>                       <!-- layout console-error -->
+  <p>Ready <span class="pip" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#e4e4e4"></span></p>  <!-- craft shape-contrast (1.25:1) -->
+  <ul><li class="row">Write the report</li><li class="row late" style="border-left:3px solid #d97706">Call the printer</li></ul>  <!-- craft colour-only-status -->
+  <h2 style="width:90px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">This Sunday at church</h2>  <!-- craft cut-off-text -->
+  <span role="button" onclick="confirm('Delete?')">Delete</span>                <!-- source fake-button + native-dialog -->
+  <script>if (/iPhone/.test(navigator.userAgent)) document.querySelector("meta[name=viewport]").content += ",maximum-scale=1"</script>  <!-- craft zoom-blocked (iPhone only), source zoom-blocked -->
 `, ".tiny a{display:inline-block;width:14px;height:14px;overflow:hidden;font-size:10px;line-height:14px;margin:0} .nofocus:focus,.nofocus:focus-visible,.icon:focus,.icon:focus-visible{outline:none;box-shadow:none} *:focus{outline:none}");
 
 // A clean page (a 20px checkbox whose 44px label is the real tap target; a link in a hidden row): explicit focus ring with 3:1+ in both themes, so the result doesn't depend on the platform's default ring.
