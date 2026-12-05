@@ -47,7 +47,7 @@ Latest Rez Hub report: [`docs/rez-hub-sample-report.md`](docs/rez-hub-sample-rep
 | | `secrets` | gitleaks over the source, when installed | gitleaks |
 | | `lighthouse` | performance, accessibility, best practices, SEO, attached to the same signed-in Chrome | Lighthouse |
 | reading pass | `copy` | leaked `undefined`/`NaN`/`[object Object]`, template leaks, lorem ipsum/TODO, doubled words, "1 items", ambiguous dates, clipped text, case drift, near-duplicate names across screens, dead-end empty states; every screen's words saved to `copy.txt` | ux-ui-audit LTR probe + built in |
-| agent | `agent-review` (`--deep`) | `claude -p` looks at the screenshots and reads `copy.txt` against impeccable's audit/critique, Vercel's interface guidelines, ux-ui-audit's reading pass and the app's own design docs; its findings join the report with evidence, plus a list of false positives | Claude Code |
+| agent | `agent-review` (`--deep`) | `claude -p` looks at shrunken screenshots and reads the screens' words against a condensed review guide (from impeccable, Vercel's interface guidelines and ux-ui-audit's reading pass) and the app's own design docs; only screens that changed since the last review; its findings join the report with evidence, plus a list of false positives ([cost](#agent-review-cost)) | Claude Code |
 | self-improving | `scout` (`--scout`, or weekly) | re-checks every tool's stars, last push, licence, npm downloads and latest version; searches GitHub per need, weighted by what the last report found; `--apply` bumps pins and lists candidates | Rez Hub audit-scout |
 
 Every finding is de-duplicated across screens, viewports and themes (`home, tasks · phone · light+dark`), carries a
@@ -142,7 +142,7 @@ One file per app, `<name>.audit.js` (JS, so it can hold functions) or `.json`. O
 | `headers` | | `{ urls: [] }` extra live URLs |
 | `impeccable` | | `{ source: ["public"] }` dirs for the static scan |
 | `lighthouse` | | `{ paths: ["/"], formFactors: ["mobile", "desktop"] }` |
-| `agent` | | `{ context: "who uses it", docs: ["docs/design.md"] }` |
+| `agent` | | `{ context: "who uses it", docs: ["docs/design.md"] }`, plus `model` (`"sonnet"`), `effort` (`"medium"`), `fallbackModel`, `budgetUsd` (3), `maxInputTokens` (120000), `maxEdge` (1000), `themes` (`"first"` or `"all"`), `guides` (`"digest"` or `"full"`), `incremental` (true), `maxAgeDays` (30), `docMaxTokens` (6000) — see [Agent review cost](#agent-review-cost) |
 | `ignore` | `[]` | `[{ check, rule, where, text }]` regexes; matches become `info` (ignored) |
 | `severity` | `{}` | `{ "axe:region": "info" }` |
 | `ignoreConsole` | `[]` | regexes for console errors to ignore |
@@ -150,6 +150,41 @@ One file per app, `<name>.audit.js` (JS, so it can hold functions) or `.json`. O
 | `scoutWeekly` | `false` | run the scout when the last one is a week old |
 
 Placeholders in `boot`, `tests` and `source`: `{repo}` `{work}` `{port}` `{bun}` `{home}`.
+
+## Agent review cost
+
+`--deep` runs one `claude -p` on your Claude Code sign-in (no API key). It is kept cheap on purpose:
+
+- **Bare run.** Only the Read and Grep tools; no MCP servers, plugins, skills or user settings
+  (`--tools`, `--strict-mcp-config`, `--disable-slash-commands`, `--setting-sources project`,
+  `--exclude-dynamic-system-prompt-sections`). On a machine with many connectors that is ~6.6k tokens of
+  overhead per turn instead of ~53k. (`--bare` would be leaner still but needs an API key.)
+- **Sonnet at medium effort**, a `--max-budget-usd` cap, an optional `--fallback-model`.
+- **Fewer, smaller pictures.** The first theme of every screen and viewport; another theme only where a finding
+  names it; text-scale shots that show a problem. Shrunk to JPEG with the long edge at most 1000 px in the same
+  headless Chrome (desktop 1280×900 is ~1,536 tokens, 1000×703 is ~938).
+- **Only what changed.** Each shot gets a 256-bit fingerprint and each screen's words a hash
+  (`audit-out/<name>/agent-cache.json`). The next run reviews only new or changed screens and carries the other
+  findings forward, marked "carried from". Nothing changed: no call at all. A full review at least every 30 days,
+  when the guide, docs, model or prompt change, or with `FULLYBAKED_AGENT_FULL=1`.
+- **Less to read.** A condensed guide (`vendor/agent-guide.md`) instead of ~25k tokens of source guides
+  (`guides: "full"` brings them back); only the findings and copy of the screens under review; each app doc cut to
+  6k tokens; the docs copied in, so the agent gets no access to the repo.
+- **Estimated first.** [tokenx](https://github.com/johannschopplich/tokenx) (vendored) and the image formula estimate
+  the input; over `maxInputTokens`, shots are left out (other themes, then desktop, then screens) and picked up next run.
+- **Answers once.** `--json-schema` returns the review as JSON (at most 12 findings, terse); `review.md` is rendered
+  from it. Each run appends tokens, cost and turns to `audit-out/<name>/agent-usage.jsonl` and the report's note.
+
+Measured on Rez Hub's Dec 5 run (26 screens × phone/desktop × light/dark, same inputs, measured with
+[ccusage](https://github.com/ccusage/ccusage)):
+
+| | before | after | repeat run, nothing changed |
+|---|--:|--:|--:|
+| model | Opus (default) | Sonnet, medium | — |
+| tokens (input + cache + output) | 1,943,383 | 108,414 | 0 |
+| cost at API prices | $1.64 | $0.21 | $0 |
+| time | 3 min 59 s | 48 s | 2 s |
+| findings | 31 + 15 info | 11 + 5 info (capped at 12) | carried |
 
 ## For agents (Claude Code)
 
@@ -187,7 +222,8 @@ is a normal change: a check in `src/audit.js`, status `active`.
 | [dequelabs/axe-core](https://github.com/dequelabs/axe-core) | 8k (119M npm/wk) | MPL-2.0 | injected unmodified (pinned 4.14.1) |
 | [harlan-zw/unlighthouse](https://github.com/harlan-zw/unlighthouse) | 5k | MIT | candidate |
 | [pa11y/pa11y](https://github.com/pa11y/pa11y) | 5k | LGPL-3.0 | retired (axe-core direct is lighter) |
-| [vercel-labs/web-interface-guidelines](https://github.com/vercel-labs/web-interface-guidelines) | 1.3k | MIT | fetched at run time for the agent review |
+| [vercel-labs/web-interface-guidelines](https://github.com/vercel-labs/web-interface-guidelines) | 1.3k | MIT | paraphrased in `vendor/agent-guide.md`; fetched in full with `guides: "full"` |
+| [johannschopplich/tokenx](https://github.com/johannschopplich/tokenx) | 191 (2.3M npm/wk) | MIT | **vendored** (`vendor/tokenx`, 9 kB) for the agent review's token estimate |
 | [JustinBeckwith/linkinator](https://github.com/JustinBeckwith/linkinator) | 1.3k | MIT | retired: its external-link job is built into `routes` |
 | [uxbyissa/ux-ui-audit](https://github.com/uxbyissa/ux-ui-audit) | 7 | MIT | **five probe scripts vendored** + reading-pass guide ([NOTICE](NOTICE)) |
 | [rezaustin/rez-hub](https://github.com/rezaustin/rez-hub) `make audit` | — | — | screen-check, audit and scout ported and generalised |

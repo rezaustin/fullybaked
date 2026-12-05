@@ -1,40 +1,175 @@
 // agent.js — the opt-in agent review (--deep): claude -p looks at the screenshots, reads the findings and every
-// screen's words, against impeccable's audit/critique, Vercel's web interface guidelines and ux-ui-audit's reading
-// pass. Writes review.md and review.json; review.json's findings join the report as their own check.
+// screen's words against a short review guide and the app's own docs. Writes review.json and review.md; review.json's
+// findings join the report as their own check.
+//
+// Kept cheap on purpose (measured, see README › Agent review cost):
+//   - a bare headless run: only the Read/Grep tools, no MCP servers, skills or user settings (~6k tokens of overhead,
+//     not ~53k), Sonnet at medium effort by default, a dollar cap
+//   - shrunken JPEG shots of the first theme only (other themes when a finding names them), fingerprinted, so the
+//     next run reviews only screens that changed and carries the rest of the findings forward
+//   - only the findings and copy for those screens; a condensed guide instead of ~25k tokens of source guides
+//   - structured output: the agent answers once, in JSON; review.md is rendered here
 
-import { existsSync, writeFileSync, readFileSync, copyFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, writeFileSync, readFileSync, copyFileSync, mkdirSync, readdirSync, appendFileSync } from "node:fs";
+import { join, dirname, basename } from "node:path";
 import { homedir } from "node:os";
 import { Check, finish } from "./findings.js";
 import { ROOT } from "./tools.js";
+import { selectShots, shrinkShots, splitCopy, hashText, changedScreens, findingsDigest, renderReview, fitBudget, estimateTokenCount, sliceByTokens } from "./agent-prep.js";
 
 const VERCEL = "https://raw.githubusercontent.com/vercel-labs/web-interface-guidelines/main/command.md";
+const PROMPT_VERSION = 2;   // bump when the prompt or schema changes: invalidates the review cache
+
+export const AGENT_DEFAULTS = {
+  model: "sonnet",          // any `claude --model` value; "opus" for the most thorough review
+  effort: "medium",         // low | medium | high | xhigh | max
+  fallbackModel: null,      // e.g. "haiku": used when the main model is overloaded
+  budgetUsd: 3,             // claude --max-budget-usd: the run stops there
+  maxInputTokens: 120000,   // estimate before spending; drops shots to fit
+  maxEdge: 1000,            // shots are shrunk so the long edge is at most this (desktop 1280×900 → 1000×703)
+  themes: "first",          // "first" (other themes only where a finding names them) | "all"
+  guides: "digest",         // "digest" (vendor/agent-guide.md) | "full" (impeccable + Vercel + reading pass)
+  incremental: true,        // review only screens that changed since the cached review; FULLYBAKED_AGENT_FULL=1 forces all
+  maxAgeDays: 30,           // and a full review at least this often
+  docMaxTokens: 6000,       // each of the app's docs is cut to this
+};
+
+const SCHEMA = {
+  type: "object", additionalProperties: false, required: ["summary", "findings", "falsePositives", "works"],
+  properties: {
+    summary: { type: "string", description: "three sentences" },
+    findings: { type: "array", maxItems: 12, items: { type: "object", additionalProperties: false, required: ["sev", "kind", "screen", "rule", "text", "evidence"], properties: {
+      sev: { enum: ["fail", "warn", "info"] }, kind: { enum: ["ux", "copy"] },
+      screen: { type: "string", description: "screen name, or \"app\" for app-wide" },
+      rule: { type: "string", description: "short-kebab-id" }, text: { type: "string", description: "claim, then fix; ≤ 35 words" },
+      evidence: { type: "string", description: "a shot file name or a verbatim quote" } } } },
+    falsePositives: { type: "array", maxItems: 8, items: { type: "object", additionalProperties: false, required: ["check", "text", "why"], properties: { check: { type: "string" }, text: { type: "string" }, why: { type: "string" } } } },
+    works: { type: "array", maxItems: 5, items: { type: "object", additionalProperties: false, required: ["screen", "text"], properties: { screen: { type: "string" }, text: { type: "string" }, evidence: { type: "string" } } } },
+  },
+};
+
+/** The claude -p arguments: a bare, read-only, structured run. */
+export function claudeArgs(claude, prompt, a, dirs) {
+  return [claude, "-p", prompt,
+    "--output-format", "json", "--json-schema", JSON.stringify(SCHEMA),
+    "--model", a.model, "--effort", a.effort, ...(a.fallbackModel && a.fallbackModel !== a.model ? ["--fallback-model", a.fallbackModel] : []),
+    "--max-budget-usd", String(a.budgetUsd),
+    "--tools", "Read,Grep", "--allowedTools", "Read,Grep",
+    "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--disable-slash-commands", "--setting-sources", "project",
+    "--exclude-dynamic-system-prompt-sections",
+    ...dirs.flatMap(d => ["--add-dir", d])];
+}
 
 export async function agentReview({ OUT, cfg, repo, log }) {
   const claude = Bun.which("claude");
   if (!claude) { log("! agent review skipped: no `claude` on PATH"); return null; }
-  const guide = await fetch(VERCEL).then(r => (r.ok ? r.text() : ""), () => "");
-  if (guide) writeFileSync(join(OUT, "vercel-guidelines.md"), guide);
-  copyFileSync(join(ROOT, "vendor/ux-ui-audit/READING-PASS.md"), join(OUT, "reading-pass.md"));
+  const a = { ...AGENT_DEFAULTS, ...cfg.agent };
+  const AG = join(OUT, "agent"), SH = join(AG, "shots");
+  mkdirSync(SH, { recursive: true });
+  const report = JSON.parse(readFileSync(join(OUT, "report.json"), "utf8"));
+  const allFindings = (report.checks || []).flatMap(c => c.findings || []);
+
+  // Guides and the app's own docs, copied in so the agent needs no access to the repo.
   const imp = join(homedir(), ".claude/skills/impeccable");
-  const docs = (cfg.agent.docs || []).map(d => join(repo || cfg.dir, d)).filter(existsSync);
-  const prompt = `You are auditing ${cfg.name}. ${cfg.agent.context || ""}
-Everything is in ${OUT}: report.md (automated findings), shots/ (every screen × viewport × theme), copy.txt (every screen's words),
-reading-pass.md (how to read copy like a sceptical new user)${guide ? ", vercel-guidelines.md" : ""}.
-Also read, if present: ${join(imp, "reference/audit.md")}, ${join(imp, "reference/critique.md")}${docs.length ? ", and the app's own standards (they win over everything else): " + docs.join(", ") : ""}.
-Look at the screenshots yourself and read copy.txt end to end.
-Write ${OUT}/review.md: (1) the ten most important problems a real user would feel, each with screen, evidence (screenshot file or verbatim quote) and a concrete fix; (2) the reading pass: placeholder copy, contradictions, naming drift, dead-end empty states, with quotes; (3) automated findings that are false positives and why; (4) what works, with evidence.
-Then write ${OUT}/review.json: {"summary": "<three sentences>", "findings": [{"sev": "fail|warn|info", "screen": "...", "rule": "short-kebab-id", "text": "claim + fix", "evidence": "quote or shot file"}], "falsePositives": [{"check": "...", "text": "...", "why": "..."}]}.
-Every finding must carry evidence. Be specific and short. Do not edit any other file.`;
-  log("… agent review (claude -p)");
-  const add = ["--add-dir", OUT, ...(existsSync(imp) ? ["--add-dir", imp] : []), ...(repo ? ["--add-dir", repo] : [])];
-  const r = Bun.spawnSync([claude, "-p", prompt, "--allowedTools", "Read,Glob,Grep,Write", ...add], { cwd: OUT, stdout: "pipe", stderr: "pipe" });
-  if (!existsSync(join(OUT, "review.json"))) { log(`! agent review didn't write review.json: ${(r.stderr.toString() || r.stdout.toString()).trim().slice(0, 200)}`); return null; }
-  let j; try { j = JSON.parse(readFileSync(join(OUT, "review.json"), "utf8")); } catch (e) { log(`! review.json unreadable: ${e.message}`); return null; }
+  const guideFiles = [];
+  if (a.guides === "full") {
+    const guide = await fetch(VERCEL).then(r => (r.ok ? r.text() : ""), () => "");
+    if (guide) { writeFileSync(join(AG, "vercel-guidelines.md"), guide); guideFiles.push("vercel-guidelines.md"); }
+    copyFileSync(join(ROOT, "vendor/ux-ui-audit/READING-PASS.md"), join(AG, "reading-pass.md")); guideFiles.push("reading-pass.md");
+    for (const f of ["audit.md", "critique.md"]) if (existsSync(join(imp, "reference", f))) { copyFileSync(join(imp, "reference", f), join(AG, `impeccable-${f}`)); guideFiles.push(`impeccable-${f}`); }
+  } else { copyFileSync(join(ROOT, "vendor/agent-guide.md"), join(AG, "guide.md")); guideFiles.push("guide.md"); }
+  const docs = [];
+  for (const d of a.docs || []) {
+    const p = join(repo || cfg.dir, d);
+    if (!existsSync(p)) continue;
+    let t = readFileSync(p, "utf8");
+    if (estimateTokenCount(t) > a.docMaxTokens) t = sliceByTokens(t, 0, a.docMaxTokens) + "\n\n…(cut to fit the review budget)\n";
+    const name = `doc-${basename(d)}`; writeFileSync(join(AG, name), t); docs.push(name);
+  }
+  const guideText = [...guideFiles, ...docs].map(f => readFileSync(join(AG, f), "utf8")).join("\n");
+
+  // Shots: pick, shrink, fingerprint.
+  const files = existsSync(join(OUT, "shots")) ? readdirSync(join(OUT, "shots")).filter(f => f.endsWith(".png")) : [];
+  const vps = (cfg.viewports || []).map(v => v.name), themes = cfg.themes || ["light"];
+  const picked = selectShots(files, { viewports: vps, themes, findings: allFindings, all: a.themes === "all" });
+  let shots;
+  try { shots = await shrinkShots(picked, { from: join(OUT, "shots"), to: SH, maxEdge: a.maxEdge }); }
+  catch (e) { log(`! agent review skipped: ${e.message}`); return null; }
+  if (!shots.length) { log("! agent review skipped: no screenshots"); return null; }
+
+  // What changed since the cached review.
+  const copy = splitCopy(existsSync(join(OUT, "copy.txt")) ? readFileSync(join(OUT, "copy.txt"), "utf8") : "");
+  const now = {};
+  for (const s of shots) (now[s.screen] ||= { img: {}, copy: hashText(copy[s.screen]) }).img[s.out] = s.hash;
+  const cacheFile = join(dirname(OUT), "agent-cache.json");
+  let cache = null; try { cache = JSON.parse(readFileSync(cacheFile, "utf8")); } catch {}
+  const key = hashText(JSON.stringify([PROMPT_VERSION, a.model, a.guides, a.maxEdge, a.themes, cfg.agent?.context || "", guideText]));
+  const stale = !cache?.full || Date.now() - Date.parse(cache.full) > a.maxAgeDays * 864e5;
+  const full = !a.incremental || process.env.FULLYBAKED_AGENT_FULL === "1" || stale;
+  let review = full ? Object.keys(now) : changedScreens(now, cache, key);
+  const carriedFrom = cache?.stamp || "";
+  const carry = (cache?.key === key && !full ? cache.findings || [] : []).filter(f => (now[f.screen] && !review.includes(f.screen)) || (!review.length && f.screen === "app"))
+    .map(f => ({ ...f, carried: f.carried || carriedFrom }));
+
+  if (!review.length) {
+    log(`… agent review: no screens changed since ${carriedFrom}; ${carry.length} findings carried`);
+    return finishReview({ OUT, cfg, log, j: { summary: cache?.summary || "", findings: carry, falsePositives: cache?.falsePositives || [], works: cache?.works || [] }, line: `no screens changed since ${carriedFrom}; ${carry.length} findings carried, no tokens spent`, usage: null });
+  }
+
+  // Inputs for the screens under review, cut to the token budget.
+  const write = (f, t) => { writeFileSync(join(AG, f), t); return t; };
+  const textFor = list => findingsDigest(report, list) + "\n" + list.map(s => `=== ${s}\n${copy[s] || ""}`).join("");
+  let sel = shots.filter(s => review.includes(s.screen));
+  const fit = fitBudget(sel, estimateTokenCount(guideText + textFor(review)) + 1500, a.maxInputTokens, themes[0]);
+  if (fit.dropped.length) log(`… agent review: ${fit.dropped.length} shots left out to stay under ${a.maxInputTokens} tokens (the next run picks them up)`);
+  sel = fit.keep;
+  review = review.filter(s => sel.some(x => x.screen === s));
+  write("findings.md", findingsDigest(report, review));
+  write("copy.txt", review.map(s => `=== ${s}\n${copy[s] || ""}`).join(""));
+
+  const prompt = `You are auditing ${cfg.name}. ${cfg.agent?.context || ""}
+Files (all in ${AG}; read each once, don't list directories):
+- shots/: ${sel.map(s => s.out).join(", ")}
+- copy.txt: every word on those screens
+- findings.md: what the automated checks already found there
+- ${guideFiles.join(", ")}: how to review${docs.length ? `\n- ${docs.join(", ")}: the app's own standards; they win over the guide` : ""}
+Review only these screens: ${review.join(", ")}. Look at every shot and read copy.txt end to end.
+Return the JSON only:
+- findings: the problems a real user would feel, most important first, at most 12. kind "copy" for the reading pass (placeholder copy, contradictions, naming drift, dead-end empty states). Each: claim then concrete fix in ≤ 35 words; evidence = a shot file name or a verbatim quote of ≤ 12 words. Skip anything findings.md already lists.
+- falsePositives: findings.md lines that are wrong, and why.
+- works: up to 5 things that work, with evidence.
+- summary: three sentences.
+No preamble, no restating, no hedging. Every finding needs evidence.`;
+
+  log(`… agent review (claude -p, ${a.model}): ${review.length} screens${carry.length ? `, ${carry.length} findings carried` : ""}, ~${Math.round(fit.tokens / 1000)}k tokens in`);
+  const dirs = [AG, ...(a.guides === "full" && existsSync(imp) ? [imp] : [])];
+  const r = Bun.spawnSync(claudeArgs(claude, prompt, a, dirs), { cwd: AG, stdout: "pipe", stderr: "pipe" });
+  let res; try { res = JSON.parse(r.stdout.toString()); } catch { log(`! agent review failed: ${(r.stderr.toString() || r.stdout.toString()).trim().slice(0, 200)}`); return null; }
+  const j = res.structured_output;
+  if (res.is_error || !j) { log(`! agent review failed: ${res.subtype || "no structured output"} ${String(res.result || "").slice(0, 160)}`); return null; }
+
+  const stamp = basename(OUT);
+  const usage = { model: a.model, screens: review.length, carried: carry.length, turns: res.num_turns, ms: res.duration_ms, costUsd: res.total_cost_usd,
+    input: (res.usage?.input_tokens || 0) + (res.usage?.cache_creation_input_tokens || 0) + (res.usage?.cache_read_input_tokens || 0), output: res.usage?.output_tokens || 0, estimate: fit.tokens };
+  try { appendFileSync(join(dirname(OUT), "agent-usage.jsonl"), JSON.stringify({ stamp, ...usage }) + "\n"); } catch {}
+
+  const fresh = (j.findings || []).map(f => ({ ...f, screen: f.screen || "app" }));
+  const merged = { summary: j.summary, findings: [...fresh, ...carry], falsePositives: j.falsePositives || [], works: j.works || [] };
+  const screens = { ...(cache?.key === key ? cache.screens : {}) };
+  for (const s of review) screens[s] = now[s];
+  writeFileSync(cacheFile, JSON.stringify({ key, stamp, full: full ? new Date().toISOString() : cache?.full, screens, ...merged }, null, 1));
+  const line = `${review.length} screens reviewed${carry.length ? `, ${carry.length} findings carried` : ""} · ${Math.round(usage.input / 1000)}k in / ${(usage.output / 1000).toFixed(1)}k out tokens · $${(usage.costUsd || 0).toFixed(2)} · ${a.model}`;
+  log(`… agent review: ${line}`);
+  return finishReview({ OUT, cfg, log, j: merged, line, usage });
+}
+
+function finishReview({ OUT, cfg, log, j, line, usage }) {
+  writeFileSync(join(OUT, "review.json"), JSON.stringify({ ...j, usage }, null, 2));
+  writeFileSync(join(OUT, "review.md"), renderReview(j, { line }));
   const c = new Check("agent-review", "Agent review (claude -p)", "guidelines");
-  for (const f of j.findings || []) c.add({ sev: ["fail", "warn", "info"].includes(f.sev) ? f.sev : "warn", rule: f.rule, where: f.screen, text: f.text, evidence: f.evidence });
+  for (const f of j.findings || []) c.add({ sev: ["fail", "warn", "info"].includes(f.sev) ? f.sev : "warn", rule: f.rule, where: f.screen, text: f.text, evidence: [f.evidence, f.carried && `carried from ${f.carried}`].filter(Boolean).join(" · ") });
   for (const f of j.falsePositives || []) c.add({ sev: "info", rule: "false-positive", where: f.check, text: `${f.text} — ${f.why}` });
-  c.note = "review.md";
+  c.note = `review.md · ${line}`;
   finish(c, cfg, log);
-  return { summary: j.summary, check: c };
+  return { summary: j.summary, check: c, usage };
 }
