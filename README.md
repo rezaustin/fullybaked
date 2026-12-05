@@ -48,6 +48,7 @@ bun bin/fullybaked.js my-app.audit.js --deep         # plus an agent review (spe
 | | `headers` | CSP (and unsafe-inline without nonces), nosniff, referrer, framing, HSTS, Permissions-Policy, cookie HttpOnly/SameSite/Secure; with `headers.urls`, production is the truth and the booted dev server's header findings drop to info | built in |
 | | `secrets` | gitleaks over the source, when installed | gitleaks |
 | | `lighthouse` | performance, accessibility, best practices, SEO, attached to the same signed-in Chrome | Lighthouse |
+| | `flows` | everyday jobs walked like a person on a phone: real taps at each control's centre (an overlay in the way is caught), typing into the focused field, then an expectation. Per job: done or broken, taps and fields against a budget, the first visible response to each tap in ms, tapped controls under 44px, thumb reach of the finishing tap; `flows.json` and a shot per job | built in |
 | reading pass | `copy` | error pages served as 200 (`Fatal error`, `Uncaught …Exception`, tracebacks, stack traces), screens that all show the same words (a redirect, sign-in wall or error page), leaked `undefined`/`NaN`/`[object Object]`, template leaks, lorem ipsum/TODO, doubled words, "1 items", ambiguous dates, clipped text, case drift, near-duplicate names across screens, dead-end empty states; every screen's words saved to `copy.txt` | ux-ui-audit LTR probe + built in |
 
 ### Mobile apps (iOS and Android)
@@ -75,8 +76,13 @@ permission prompts, store-review rules), and how to read the mobile report.
 
 | Layer | Check | What it finds |
 |---|---|---|
-| agent | `agent-review` (`--deep`) | `claude -p` looks at shrunken screenshots and reads the screens' words against a condensed review guide (from impeccable, Vercel's interface guidelines and ux-ui-audit's reading pass; the mobile checklist for apps) and the app's own design docs; only screens that changed since the last review; its findings join the report with evidence, plus a list of false positives ([cost](#agent-review-cost)) |
+| agent | `agent-review` (`--deep`, or weekly with `agent.weekly`) Also scores each screen 1–5 (load, main action, feedback, consistency, beauty, and fit with `agent.taste` when given) and names the shorter path for any walkthrough over budget; scores of 2 or less become warnings. | `claude -p` looks at shrunken screenshots and reads the screens' words against a condensed review guide (from impeccable, Vercel's interface guidelines and ux-ui-audit's reading pass; the mobile checklist for apps) and the app's own design docs; only screens that changed since the last review; its findings join the report with evidence, plus a list of false positives ([cost](#agent-review-cost))|
 | self-improving | `scout` (`--scout`, or weekly) | re-checks every tool's stars, last push, licence, npm downloads and latest version; searches GitHub per need, weighted by what the last report found; `--apply` bumps pins and lists candidates |
+
+Noise control: an example that shows up on most screens (a nav label, a header line) is reported once as the
+app's shared navigation ("fix it once"), not on every screen; an `info` lead seen on 3+ screens is one line; filled
+tabs, segments, chips, cards and fills that don't stand out from their background don't count as competing primary
+buttons; a collapsed or visually-hidden box isn't reported as clipped text. House-style rules go in `ignore` with a `why`.
 
 Every finding is de-duplicated across screens, viewports, themes and text sizes (`home, tasks · phone · light+dark`),
 carries a severity (**fail** · **warn** · **info**), a rule id, a screenshot link where it has one, and is marked 🆕
@@ -139,7 +145,7 @@ No Node needed; everything runs under Bun.
 fullybaked [run] <config>        run every layer
     --quick                     first theme only, no larger text, no Lighthouse
     --deep                      plus the agent review
-    --only=axe,probes           just these checks   (web: tests layout axe probes focus copy impeccable routes headers secrets lighthouse;
+    --only=axe,probes           just these checks   (web: tests layout axe probes focus copy impeccable flows routes headers secrets lighthouse;
                                                      mobile: mobile-a11y mobile-layout mobile-contrast mobile-copy mobile-stability)
     --skip=lighthouse           all but these
     --screens=home,tasks        just these screens
@@ -176,7 +182,10 @@ mobile app needs `platform` and `app`. Examples: [`examples/web-app.audit.js`](e
 | `source` | config folder | `{ git, ref }` (shallow clone kept fresh in the cache) or `{ path }`; becomes `{repo}` |
 | `boot` | — | web: `{ seed: [[cmd…]], cmd: […], env: {}, health: "/", cleanEnv: true, portEnv: "PORT", timeoutMs }` — runs in an empty temp folder (`{work}`) with only `PATH`/`HOME` unless `cleanEnv: false`, on a free port (`{port}`) |
 | `avoidPorts` | `[]` | ports never picked for a booted app (live services on this machine) |
-| `signIn` | — | web: `{ url, check, wait }` or `{ steps: async (page, base) => {} }` |
+| `signIn` | — | web: `{ url, check, wait, after: "js run after sign-in and before each flow (dismiss a welcome)" }` or `{ steps: async (page, base) => {} }` |
+| `flows` | — | web: `[{ name, start: "#hash or /path", maxTaps, steps: [{ tap: "name", in: "container" }, { type: "text", into? }, { key: "Enter" }, { expect: { text } \| { js } \| { gone } }] }]` — run only on a booted app (they change data) unless `flowsOnUrl: true` |
+| `flowViewports` | all | e.g. `["phone"]` |
+| `flowBudget` | | `{ feedbackMs: 100, slowFeedbackMs: 400, stepMs: 1000, minTarget: 44 }` |
 | `screens` | web `{ list: ["/"] }`, mobile the launch screen | web: `{ list }`, `{ discover: "js → paths or #hashes" }` or `{ crawl: N }`; mobile: `{ list: [{ name, open: "myapp://link", steps: [{ tap: "Label" }, { type: "text" }, { back: true }, { wait: 500 }] }] }` |
 | `screenRoot` | body | web: selector for the visible screen (layout and copy look only inside it) |
 | `viewports` | phone 393×852, desktop 1280×900 | web: `{ name, w, h, mobile, dpr }` |
@@ -192,8 +201,8 @@ mobile app needs `platform` and `app`. Examples: [`examples/web-app.audit.js`](e
 | `headers` | | web: `{ urls: [] }` extra live URLs |
 | `impeccable` | | web: `{ source: ["public"] }` dirs for the static scan |
 | `lighthouse` | | web: `{ paths: ["/"], formFactors: ["mobile", "desktop"] }` |
-| `agent` | | `{ context: "who uses it", docs: ["docs/design.md"] }`, plus `model` (`"sonnet"`), `effort` (`"medium"`), `fallbackModel`, `budgetUsd` (3), `maxInputTokens` (120000), `maxEdge` (1000), `themes` (`"first"` or `"all"`), `guides` (`"digest"` or `"full"`), `incremental` (true), `maxAgeDays` (30), `docMaxTokens` (6000) — see [Agent review cost](#agent-review-cost) |
-| `ignore` | `[]` | `[{ check, rule, where, text }]` regexes; matches become `info` (ignored) |
+| `agent` | | `{ context: "who uses it", docs: ["docs/design.md"], taste: ["one line per principle"], weekly: true }`, plus `model` (`"sonnet"`), `effort` (`"medium"`), `fallbackModel`, `budgetUsd` (3), `maxInputTokens` (120000), `maxEdge` (1000), `themes` (`"first"` or `"all"`), `guides` (`"digest"` or `"full"`), `incremental` (true), `maxAgeDays` (30), `docMaxTokens` (6000) — see [Agent review cost](#agent-review-cost) |
+| `ignore` | `[]` | `[{ check, rule, where, text, why }]` regexes; matches become `info` (ignored); `why` is shown as "house style: …" |
 | `severity` | `{}` | `{ "axe:region": "info" }` |
 | `ignoreConsole` | `[]` | web: regexes for console errors to ignore |
 | `needs` | `{}` | scout weight boosts, e.g. `{ mobile: 1 }` |

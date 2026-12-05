@@ -63,6 +63,7 @@ export function signals(probe, raw) {
 
 // How each signal reads in the report. [regex on path, severity (fn of ctx), rule, text(item, raw)]
 const q = s => `"${String(s ?? "").slice(0, 60)}"`;
+const measurable = x => (x.boxWidth ?? 99) >= 16 && (x.contentWidth ?? 0) <= (x.boxWidth ?? 1) * 3;
 const RULES = {
   core: [
     [/^contrast\.failures$/, "fail", "contrast-1.4.3", x => `text contrast ${x.ratio}:1, needs ${x.required}:1 — ${q(x.text)} (${x.color} on ${x.background}, ${x.fontSize})`],
@@ -109,7 +110,8 @@ const RULES = {
     [/^pluralCandidates$/, x => (/zero/i.test(x.item.issue || "") ? "info" : "warn"), "plural", x => `${q(x.rendered)} — ${x.issue || "plural template"}`],
     [/^formatting\.ambiguousDates$/, "warn", "ambiguous-date", x => `ambiguous date ${q(x.rendered)}`],
     [/^formatting\.ungroupedNumbers$/, "info", "ungrouped-number", x => `${q(x.rendered)} — write ${x.suggested}`],
-    [/^expansionHeadroom\.tightControls$/, x => (x.item.alreadyClipped ? "warn" : "info"), "no-headroom", x => `${q(x.text)} fills ${x.fill} of its box${x.alreadyClipped ? " and is already clipped" : ""}`],
+    // A box under 16px wide (or text 3× its box) is a collapsed or visually-hidden element, not text about to clip.
+    [/^expansionHeadroom\.tightControls$/, c => (c.item.alreadyClipped && measurable(c.item) ? "warn" : "info"), "no-headroom", x => measurable(x) ? `${q(x.text)} fills ${x.fill} of its box${x.alreadyClipped ? " and is already clipped" : ""}` : `${q(x.text)} sits in a ${x.boxWidth}px box (collapsed or visually hidden — check it's meant to be)`],
     [/^concatenation\.fragments$/, "info", "concatenated-sentence", x => `sentence built from fragments: ${q(x.parentText)}`],
     [/^foreignRuns\.runs$/, x => (x.item.hasLangAttribute ? "info" : "info"), "foreign-run-no-lang", x => `${x.script} text${x.hasLangAttribute ? "" : " without lang"}: ${q(x.text)}`],
     [/^truncation\.clipped$/, "info", "clipped", x => `text clipped by ${x.shortfall}: ${q(x.full)}`],

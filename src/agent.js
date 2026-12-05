@@ -19,7 +19,7 @@ import { selectShots, shrinkShots, splitCopy, hashText, changedScreens, findings
 
 const VERCEL = "https://raw.githubusercontent.com/vercel-labs/web-interface-guidelines/main/command.md";
 const slug = s => String(s).replace(/[^\w.-]+/g, "_");   // as src/mobile/run.js names shots
-const PROMPT_VERSION = 2;   // bump when the prompt or schema changes: invalidates the review cache
+const PROMPT_VERSION = 3;   // bump when the prompt or schema changes: invalidates the review cache
 
 export const AGENT_DEFAULTS = {
   model: "sonnet",          // any `claude --model` value; "opus" for the most thorough review
@@ -45,6 +45,8 @@ const SCHEMA = {
       rule: { type: "string", description: "short-kebab-id" }, text: { type: "string", description: "claim, then fix; ≤ 35 words" },
       evidence: { type: "string", description: "a shot file name or a verbatim quote" } } } },
     falsePositives: { type: "array", maxItems: 8, items: { type: "object", additionalProperties: false, required: ["check", "text", "why"], properties: { check: { type: "string" }, text: { type: "string" }, why: { type: "string" } } } },
+    scores: { type: "array", maxItems: 30, description: "one per reviewed screen, 1-5 each, judged from the shot", items: { type: "object", additionalProperties: false, required: ["screen", "load", "action", "feedback", "consistency", "beauty"], properties: {
+      screen: { type: "string" }, load: { type: "integer" }, action: { type: "integer" }, feedback: { type: "integer" }, consistency: { type: "integer" }, beauty: { type: "integer" }, taste: { type: "integer" } } } },
     works: { type: "array", maxItems: 5, items: { type: "object", additionalProperties: false, required: ["screen", "text"], properties: { screen: { type: "string" }, text: { type: "string" }, evidence: { type: "string" } } } },
   },
 };
@@ -108,7 +110,8 @@ export async function agentReview({ OUT, cfg, repo, log }) {
   for (const s of shots) (now[s.screen] ||= { img: {}, copy: hashText(copy[s.screen]) }).img[s.out] = s.hash;
   const cacheFile = join(dirname(OUT), "agent-cache.json");
   let cache = null; try { cache = JSON.parse(readFileSync(cacheFile, "utf8")); } catch {}
-  const key = hashText(JSON.stringify([PROMPT_VERSION, a.model, a.guides, a.maxEdge, a.themes, cfg.agent?.context || "", guideText]));
+  const taste = a.taste || [];
+  const key = hashText(JSON.stringify([PROMPT_VERSION, a.model, a.guides, a.maxEdge, a.themes, cfg.agent?.context || "", taste, guideText]));
   const stale = !cache?.full || Date.now() - Date.parse(cache.full) > a.maxAgeDays * 864e5;
   const full = !a.incremental || process.env.FULLYBAKED_AGENT_FULL === "1" || stale;
   let review = full ? Object.keys(now) : changedScreens(now, cache, key);
@@ -118,7 +121,7 @@ export async function agentReview({ OUT, cfg, repo, log }) {
 
   if (!review.length) {
     log(`… agent review: no screens changed since ${carriedFrom}; ${carry.length} findings carried`);
-    return finishReview({ OUT, cfg, log, j: { summary: cache?.summary || "", findings: carry, falsePositives: cache?.falsePositives || [], works: cache?.works || [] }, line: `no screens changed since ${carriedFrom}; ${carry.length} findings carried, no tokens spent`, usage: null });
+    return finishReview({ OUT, cfg, log, j: { summary: cache?.summary || "", findings: carry, scores: cache?.scores || [], falsePositives: cache?.falsePositives || [], works: cache?.works || [] }, line: `no screens changed since ${carriedFrom}; ${carry.length} findings carried, no tokens spent`, usage: null });
   }
 
   // Inputs for the screens under review, cut to the token budget.
@@ -138,10 +141,11 @@ Files (all in ${AG}; read each once, don't list directories):
 - copy.txt: every word on those screens
 - findings.md: what the automated checks already found there
 - ${guideFiles.join(", ")}: how to review${docs.length ? `\n- ${docs.join(", ")}: the app's own standards; they win over the guide` : ""}
-Review only these screens: ${review.join(", ")}. Look at every shot and read copy.txt end to end.
+${taste.length ? `The owner's taste, which every screen is judged against:\n${taste.map(t => "- " + t).join("\n")}\n` : ""}Review only these screens: ${review.join(", ")}. Look at every shot and read copy.txt end to end. findings.md includes timed task walkthroughs (flows) if the app has them: where a job takes too many taps, say the shorter path.
 Return the JSON only:
 - findings: the problems a real user would feel, most important first, at most 12. kind "copy" for the reading pass (placeholder copy, contradictions, naming drift, dead-end empty states). Each: claim then concrete fix in ≤ 35 words; evidence = a shot file name or a verbatim quote of ≤ 12 words. Skip anything findings.md already lists.
 - falsePositives: findings.md lines that are wrong, and why.
+- scores: per screen, 1–5 for cognitive load (5 = calm), clarity of the main action, feedback, consistency, beauty${taste.length ? " and fit with the owner's taste (taste)" : ""}; score what the shot shows.
 - works: up to 5 things that work, with evidence.
 - summary: three sentences.
 No preamble, no restating, no hedging. Every finding needs evidence.`;
@@ -159,7 +163,8 @@ No preamble, no restating, no hedging. Every finding needs evidence.`;
   try { appendFileSync(join(dirname(OUT), "agent-usage.jsonl"), JSON.stringify({ stamp, ...usage }) + "\n"); } catch {}
 
   const fresh = (j.findings || []).map(f => ({ ...f, screen: f.screen || "app" }));
-  const merged = { summary: j.summary, findings: [...fresh, ...carry], falsePositives: j.falsePositives || [], works: j.works || [] };
+  const keptScores = (cache?.key === key ? cache.scores || [] : []).filter(x => now[x.screen] && !review.includes(x.screen));
+  const merged = { summary: j.summary, findings: [...fresh, ...carry], scores: [...(j.scores || []), ...keptScores], falsePositives: j.falsePositives || [], works: j.works || [] };
   const screens = { ...(cache?.key === key ? cache.screens : {}) };
   for (const s of review) screens[s] = now[s];
   writeFileSync(cacheFile, JSON.stringify({ key, stamp, full: full ? new Date().toISOString() : cache?.full, screens, ...merged }, null, 1));
@@ -174,7 +179,11 @@ function finishReview({ OUT, cfg, log, j, line, usage }) {
   const c = new Check("agent-review", "Agent review (claude -p)", "guidelines");
   for (const f of j.findings || []) c.add({ sev: ["fail", "warn", "info"].includes(f.sev) ? f.sev : "warn", rule: f.rule, where: f.screen, text: f.text, evidence: [f.evidence, f.carried && `carried from ${f.carried}`].filter(Boolean).join(" · ") });
   for (const f of j.falsePositives || []) c.add({ sev: "info", rule: "false-positive", where: f.check, text: `${f.text} — ${f.why}` });
+  // Scorecard: a 2 or less on any dimension is a warning; the table joins the summary.
+  const DIMS = ["load", "action", "feedback", "consistency", "beauty", "taste"].filter(d => (j.scores || []).some(x => typeof x[d] === "number"));
+  for (const sc of j.scores || []) for (const d of DIMS) if (sc[d] <= 2) c.add({ sev: "warn", rule: `low-score-${d}`, where: sc.screen, text: `${d} scored ${sc[d]}/5 in the design review` });
+  const table = DIMS.length ? ["| Screen | " + DIMS.join(" | ") + " |", "|---|" + DIMS.map(() => "--:").join("|") + "|", ...j.scores.map(x => `| ${x.screen} | ${DIMS.map(d => x[d] ?? "").join(" | ")} |`)].join("\n") : "";
   c.note = `review.md · ${line}`;
   finish(c, cfg, log);
-  return { summary: j.summary, check: c, usage };
+  return { summary: (j.summary || "") + (table ? "\n\n" + table : ""), check: c, usage };
 }

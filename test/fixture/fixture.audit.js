@@ -8,4 +8,10 @@ export default {
   themes: ["light", "dark"],
   textScales: [1, 2],
   focusTabs: 6,
+  // A flow that works (feedback at once) and one that's planted broken: "Save" does nothing.
+  flows: [
+    { name: "Continue", start: "/good", maxTaps: 1, steps: [{ tap: "Continue" }, { expect: { text: "Saved" } }] },
+    { name: "Save the dashboard", start: "/", maxTaps: 1, steps: [{ tap: "Save" }, { expect: { text: "Saved", timeout: 800 } }] },
+  ],
+  flowViewports: ["phone"],
 };
