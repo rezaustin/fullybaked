@@ -165,3 +165,17 @@ test("shots shrink to JPEG under the long-edge cap, with stable fingerprints", a
   expect(hamming(out[0].hash, out[1].hash)).toBe(0);
   expect(readdirSync(to).sort()).toEqual(["copy-desktop-light.jpg", "home-desktop-light.jpg"]);
 }, 30000);
+
+test("docRules pulls the rule lines out of the app's docs, deduped", async () => {
+  const { docRules } = await import("../src/agent.js");
+  const md = "# Design\nWe like calm screens.\n- **Never** use view tabs inside a panel.\n- One primary button per screen; everything else is quiet.\n| table | never |\n- never use view tabs inside a panel\n1. Don't use `confirm()`: offer Undo instead.\nNever ok.\n";
+  expect(docRules([md])).toEqual(["Never use view tabs inside a panel.", "One primary button per screen; everything else is quiet.", "Don't use confirm(): offer Undo instead."]);
+  expect(docRules([md], 1).length).toBe(1);
+});
+
+test("--thorough lifts the review to full-critique depth", async () => {
+  const { THOROUGH, AGENT_DEFAULTS } = await import("../src/agent.js");
+  expect(AGENT_DEFAULTS.maxFindings).toBeGreaterThanOrEqual(40);
+  expect(THOROUGH).toMatchObject({ model: "opus", guides: "full", incremental: false });
+  expect(THOROUGH.maxFindings).toBeGreaterThan(AGENT_DEFAULTS.maxFindings);
+});

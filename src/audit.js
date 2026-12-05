@@ -516,9 +516,9 @@ export async function audit(cfg, opts = {}) {
   const meta = { name: cfg.name, stamp, commit, platform: cfg.platform || "web", ...(mobileMeta ? { device: mobileMeta.device } : {}), screens: mobileMeta ? mobileMeta.screens : screensSeen.map(screenName), config: cfg.file, tool: `fullybaked ${JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version}`, viewports: mobileMeta ? [mobileMeta.device] : cfg.viewports.map(v => v.name), themes: quick ? cfg.themes.slice(0, 1) : cfg.themes, textScales: mobileMeta ? mobileMeta.sizes : quick ? [1] : cfg.textScales };
   let review = null;
   // The agent review runs with --deep, or weekly when the config says `agent.weekly` (full runs only).
-  const deep = opts.deep || (cfg.agent?.weekly && !quick && !opts.only?.length && !opts.screens?.length && daysSinceReview(outRoot, stamp) >= 7);
+  const deep = opts.deep || opts.thorough || (cfg.agent?.weekly && !quick && !opts.only?.length && !opts.screens?.length && daysSinceReview(outRoot, stamp) >= 7);
   if (deep && !opts.deep) log("… weekly agent review is due (agent.weekly)");
-  if (deep) { writeReport(OUT, meta, checks, delta); review = await agentReview({ OUT, cfg, repo, log }); if (review?.check) { checks.push(review.check); } }
+  if (deep) { writeReport(OUT, meta, checks, delta); review = await agentReview({ OUT, cfg, repo, log, thorough: !!opts.thorough }); if (review?.check) { checks.push(review.check); } }
   const result = writeReport(OUT, meta, checks, delta, review);
   const latest = join(outRoot, "latest");
   try { unlinkSync(latest); } catch {} try { symlinkSync(stamp, latest); } catch {}

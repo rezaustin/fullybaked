@@ -22,7 +22,7 @@ import { selectShots, pickViewports, buildMessage, streamResult, shrinkShots, sp
 
 const VERCEL = "https://raw.githubusercontent.com/vercel-labs/web-interface-guidelines/main/command.md";
 const slug = s => String(s).replace(/[^\w.-]+/g, "_");   // as src/mobile/run.js names shots
-const PROMPT_VERSION = 4;   // bump when the prompt or schema changes: invalidates the review cache
+const PROMPT_VERSION = 5;   // bump when the prompt or schema changes: invalidates the review cache
 
 export const AGENT_DEFAULTS = {
   model: "sonnet",          // any `claude --model` value; "opus" for the most thorough review
@@ -36,7 +36,16 @@ export const AGENT_DEFAULTS = {
   guides: "digest",         // "digest" (vendor/agent-guide.md) | "full" (impeccable + Vercel + reading pass)
   incremental: true,        // review only screens that changed since the cached review; FULLYBAKED_AGENT_FULL=1 forces all
   maxAgeDays: 30,           // and a full review at least this often
-  docMaxTokens: 6000,       // each of the app's docs is cut to this
+  docMaxTokens: 6000,       // each of the app's docs is cut to this (its rules checklist is always whole)
+  maxFindings: 40,          // findings per review; a full critique of a real app finds 50–80, so 12 hid most of them
+  maxRules: 80,             // lines of the app's docs that state a rule, checked one by one against every screen
+};
+
+// --thorough: a periodic deep pass at full-critique depth (Opus, full guides, whole docs, every screen, no small cap).
+// Its own cache, so the cheap weekly review keeps its incremental state.
+export const THOROUGH = {
+  model: "opus", effort: "high", guides: "full", incremental: false, maxFindings: 100, budgetUsd: 15,
+  docMaxTokens: 40000, maxInputTokens: 250000, maxEdge: 1000, desktopEvery: 1,
 };
 
 const SCHEMA = {
@@ -44,7 +53,7 @@ const SCHEMA = {
   properties: {
     summary: { type: "string", description: "three sentences" },
     findings: { type: "array", items: { type: "object", additionalProperties: false, required: ["sev", "kind", "screen", "rule", "text", "evidence"], properties: {
-      sev: { enum: ["fail", "warn", "info"] }, kind: { enum: ["ux", "copy"] },
+      sev: { enum: ["fail", "warn", "info"] }, kind: { enum: ["ux", "copy", "rule"] },
       screen: { type: "string", description: "screen name, or \"app\" for app-wide" },
       rule: { type: "string", description: "short-kebab-id" }, text: { type: "string", description: "claim, then fix; ≤ 35 words" },
       evidence: { type: "string", description: "a shot file name or a verbatim quote" } } } },
@@ -54,6 +63,22 @@ const SCHEMA = {
     works: { type: "array", items: { type: "object", additionalProperties: false, required: ["screen", "text"], properties: { screen: { type: "string" }, text: { type: "string" }, evidence: { type: "string" } } } },
   },
 };
+
+/** Lines of the app's own docs that state a rule ("never…", "one primary…", "don't…"), deduped and numbered: the
+ *  agent checks each against every screen, so a doc's rules count even where the doc itself was cut to fit. */
+export function docRules(texts, max = 80) {
+  const RULE = /\b(never|don'?t|do not|avoid|always|must|should not|shouldn'?t|only one|one primary|no more than|at most|at least|instead of|not allowed|forbidden|banned|use .{1,40} not)\b/i;
+  const seen = new Set(), out = [];
+  for (const t of texts) for (let l of String(t).split("\n")) {
+    l = l.replace(/^\s*([-*+]|\d+[.)]|>)\s*/, "").replace(/\*\*|__|`/g, "").trim();
+    if (l.length < 12 || l.length > 240 || /^#|^\||^<!--/.test(l) || !RULE.test(l)) continue;
+    const k = l.toLowerCase().replace(/\W+/g, " ").trim();
+    if (seen.has(k)) continue;
+    seen.add(k); out.push(l);
+    if (out.length >= max) return out;
+  }
+  return out;
+}
 
 /** The schema; with the owner's taste configured, every screen's score must include it. */
 export function schemaFor(taste = []) {
@@ -74,10 +99,10 @@ export function claudeArgs(claude, a) {
     "--exclude-dynamic-system-prompt-sections"];
 }
 
-export async function agentReview({ OUT, cfg, repo, log }) {
+export async function agentReview({ OUT, cfg, repo, log, thorough = false }) {
   const claude = Bun.which("claude");
   if (!claude) { log("! agent review skipped: no `claude` on PATH"); return null; }
-  const a = { ...AGENT_DEFAULTS, ...cfg.agent };
+  const a = { ...AGENT_DEFAULTS, ...cfg.agent, ...(thorough ? { ...THOROUGH, ...(cfg.agent?.thorough || {}) } : {}) };
   const AG = join(OUT, "agent"), SH = join(AG, "shots");
   mkdirSync(SH, { recursive: true });
   const report = JSON.parse(readFileSync(join(OUT, "report.json"), "utf8"));
@@ -95,15 +120,17 @@ export async function agentReview({ OUT, cfg, repo, log }) {
     copyFileSync(join(ROOT, "vendor/ux-ui-audit/READING-PASS.md"), join(AG, "reading-pass.md")); guideFiles.push("reading-pass.md");
     for (const f of ["audit.md", "critique.md"]) if (existsSync(join(imp, "reference", f))) { copyFileSync(join(imp, "reference", f), join(AG, `impeccable-${f}`)); guideFiles.push(`impeccable-${f}`); }
   } else { copyFileSync(join(ROOT, "vendor/agent-guide.md"), join(AG, "guide.md")); guideFiles.push("guide.md"); }
-  const docs = [];
+  const docs = [], whole = [];
   for (const d of a.docs || []) {
     const p = join(repo || cfg.dir, d);
     if (!existsSync(p)) continue;
-    let t = readFileSync(p, "utf8");
+    let t = readFileSync(p, "utf8"); whole.push(t);
     if (estimateTokenCount(t) > a.docMaxTokens) t = sliceByTokens(t, 0, a.docMaxTokens) + "\n\n…(cut to fit the review budget)\n";
     const name = `doc-${basename(d)}`; writeFileSync(join(AG, name), t); docs.push(name);
   }
-  const guideText = [...guideFiles, ...docs].map(f => readFileSync(join(AG, f), "utf8")).join("\n");
+  const rules = docRules(whole, a.maxRules);
+  if (rules.length) writeFileSync(join(AG, "rules.md"), rules.map((r, i) => `R${i + 1}. ${r}`).join("\n") + "\n");
+  const guideText = [...guideFiles, ...docs, ...(rules.length ? ["rules.md"] : [])].map(f => readFileSync(join(AG, f), "utf8")).join("\n");
 
   // Shots: pick, shrink, fingerprint.
   const files = existsSync(join(OUT, "shots")) ? readdirSync(join(OUT, "shots")).filter(f => f.endsWith(".png")) : [];
@@ -119,7 +146,7 @@ export async function agentReview({ OUT, cfg, repo, log }) {
   for (const k of Object.keys(copy)) copy[slug(k)] ??= copy[k];   // mobile shot names are slugged
   const now = {};
   for (const s of shots) (now[s.screen] ||= { img: {}, copy: hashText(copy[s.screen]) }).img[s.out] = s.hash;
-  const cacheFile = join(dirname(OUT), "agent-cache.json");
+  const cacheFile = join(dirname(OUT), thorough ? "agent-cache-thorough.json" : "agent-cache.json");
   let cache = null; try { cache = JSON.parse(readFileSync(cacheFile, "utf8")); } catch {}
   const taste = a.taste || [];
   const key = hashText(JSON.stringify([PROMPT_VERSION, a.model, a.guides, a.maxEdge, a.themes, cfg.agent?.context || "", taste, guideText]));
@@ -157,16 +184,17 @@ Everything is in this message: no files to read.
 - ${sel.length} screenshots, each after a "shot: <file>" line: ${sel.map(s => s.out).join(", ")}
 - <copy>: every word on those screens
 - <findings>: what the automated checks already found there
-- <guide>: how to review${docs.length ? `\n- <docs>: the app's own standards; they win over the guide` : ""}
+- <guide>: how to review${rules.length ? "\n- <rules>: the app's own rules, numbered: check every screen against each one" : ""}${docs.length ? `\n- <docs>: the app's own standards; they win over the guide` : ""}
 ${taste.length ? `The owner's taste, which every screen is judged against:\n${taste.map(t => "- " + t).join("\n")}\n` : ""}Review only these screens: ${review.join(", ")}. Look at every shot and read <copy> end to end. <findings> includes timed task walkthroughs (flows) if the app has them: where a job takes too many taps, say the shorter path.
 Return the JSON only:
-- findings: the problems a real user would feel, most important first, at most 12. kind "copy" for the reading pass (placeholder copy, contradictions, naming drift, dead-end empty states). Each: claim then concrete fix in ≤ 35 words; evidence = a shot file name or a verbatim quote of ≤ 12 words. Skip anything <findings> already lists.
+- findings: the problems a real user would feel, most important first, at most ${a.maxFindings}; report every real one up to that, not just the top few. kind "copy" for the reading pass (placeholder copy, contradictions, naming drift, dead-end empty states). Each: claim then concrete fix in ≤ 35 words; evidence = a shot file name or a verbatim quote of ≤ 12 words. Skip anything <findings> already lists.${rules.length ? `\n- kind "rule": every place a screen breaks one of <rules> (the app's own standards); rule = the R-number, text = what breaks it and the fix, evidence = the shot.` : ""}
 - falsePositives: <findings> lines that are wrong, and why.
 - scores: per screen, 1–5 for cognitive load (5 = calm), clarity of the main action, feedback, consistency, beauty${taste.length ? " and fit with the owner's taste (taste)" : ""}; score what the shot shows.
 - works: up to 5 things that work, with evidence.
 - summary: three sentences.
 No preamble, no restating, no hedging. Every finding needs evidence.`;
   const text = prompt + section("guide", guideFiles.map(f => readFileSync(join(AG, f), "utf8")).join("\n\n"))
+    + (rules.length ? section("rules", readFileSync(join(AG, "rules.md"), "utf8")) : "")
     + (docs.length ? section("docs", docs.map(f => `# ${f}\n` + readFileSync(join(AG, f), "utf8")).join("\n\n")) : "")
     + section("findings", findingsMd) + section("copy", copyTxt);
   const message = JSON.stringify(buildMessage(text, sel, s => readFileSync(join(SH, s.out)))) + "\n";
@@ -186,7 +214,7 @@ No preamble, no restating, no hedging. Every finding needs evidence.`;
   try { appendFileSync(join(dirname(OUT), "agent-usage.jsonl"), JSON.stringify({ stamp, ...usage }) + "\n"); } catch {}
 
   // The caps live here, not in the schema: a schema miss (13 findings) costs a whole second call to fix.
-  const fresh = (j.findings || []).slice(0, 12).map(f => ({ ...f, screen: f.screen || "app" }));
+  const fresh = (j.findings || []).slice(0, a.maxFindings).map(f => ({ ...f, screen: f.screen || "app" }));
   j.falsePositives = (j.falsePositives || []).slice(0, 8); j.works = (j.works || []).slice(0, 5);
   const keptScores = (cache?.key === key ? cache.scores || [] : []).filter(x => now[x.screen] && !review.includes(x.screen));
   const merged = { summary: j.summary, findings: [...fresh, ...carry], scores: [...(j.scores || []), ...keptScores], falsePositives: j.falsePositives || [], works: j.works || [] };
