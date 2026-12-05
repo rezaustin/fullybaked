@@ -108,7 +108,17 @@ export async function audit(cfg, opts = {}) {
       const rep = join(OUT, "gitleaks.json");
       sh([bin, "detect", "--no-banner", "--no-git", "--source", repo, "--report-format", "json", "--report-path", rep, "--redact"]);
       const j = existsSync(rep) ? JSON.parse(readFileSync(rep, "utf8") || "[]") : [];
-      for (const x of j) c.add({ sev: "fail", rule: x.RuleID, where: `${relative(repo, x.File)}:${x.StartLine}`, text: `${x.Description} (redacted)`, key: `${x.RuleID}|${x.File}:${x.StartLine}` });
+      // A secret in a file git ignores (.env and its backups) is where secrets belong: one note, not a fail each. One in
+      // a test file is usually a made-up fixture: a warning to look at.
+      const git = existsSync(join(repo, ".git"));
+      const rels = [...new Set(j.map(x => relative(repo, x.File)))];
+      const ignored = new Set(git && rels.length ? sh(["git", "-C", repo, "check-ignore", "--stdin"], { stdin: Buffer.from(rels.join("\n")) }).out.split("\n").filter(Boolean) : []);
+      const quiet = j.filter(x => ignored.has(relative(repo, x.File)));
+      for (const x of j.filter(x => !ignored.has(relative(repo, x.File)))) {
+        const rel = relative(repo, x.File), test = /(^|\/)(tests?|__tests__|spec|fixtures?)\/|\.(test|spec)\.[jt]sx?$/.test(rel);
+        c.add({ sev: test ? "warn" : "fail", rule: x.RuleID, where: `${rel}:${x.StartLine}`, text: `${x.Description}${test ? " — in a test file: a made-up fixture? If so, add it to .gitleaksignore" : ""} (redacted)`, key: `${x.RuleID}|${x.File}:${x.StartLine}` });
+      }
+      if (quiet.length) c.add({ sev: "info", rule: "ignored-secrets", key: "ignored-secrets", where: [...new Set(quiet.map(x => relative(repo, x.File)))].slice(0, 4).join(", "), text: `${quiet.length} secrets in ${new Set(quiet.map(x => x.File)).size} files git ignores (.env and backups): not committed; check old backups still need to exist` });
       done(c);
     }
   }
@@ -517,7 +527,7 @@ export async function audit(cfg, opts = {}) {
   let review = null;
   // The agent review runs with --deep, or weekly when the config says `agent.weekly` (full runs only).
   const deep = opts.deep || opts.thorough || (cfg.agent?.weekly && !quick && !opts.only?.length && !opts.screens?.length && daysSinceReview(outRoot, stamp) >= 7);
-  if (deep && !opts.deep) log("… weekly agent review is due (agent.weekly)");
+  if (deep && !opts.deep && !opts.thorough) log("… weekly agent review is due (agent.weekly)");
   if (deep) { writeReport(OUT, meta, checks, delta); review = await agentReview({ OUT, cfg, repo, log, thorough: !!opts.thorough }); if (review?.check) { checks.push(review.check); } }
   const result = writeReport(OUT, meta, checks, delta, review);
   const latest = join(outRoot, "latest");
