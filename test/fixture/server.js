@@ -6,7 +6,7 @@ const bad = page("Broken", `
   <h1>Dashboard</h1>
   <p style="color:#bbb">Faint text nobody can read</p>                          <!-- axe color-contrast, probes contrast -->
   <button class="icon"><svg width="20" height="20" aria-hidden="true"><circle cx="10" cy="10" r="8"/></svg></button>  <!-- axe button-name, probes name-4.1.2 -->
-  <a href="/good" style="display:inline-block;width:14px;height:14px;overflow:hidden">x</a>  <!-- probes target-size -->
+  <p class="tiny"><a href="/good">x</a><a href="/good#2">y</a></p>        <!-- axe target-size (adjacent 14px targets), probes target-size -->
   <img src="/pixel.png" width="40" height="40">                                <!-- axe image-alt -->
   <p>You have 1 items due. Total: undefined. Lorem ipsum dolor sit amet.</p>   <!-- copy plural/leaked-value/placeholder -->
   <p>Please check the the form.</p>                                              <!-- copy doubled-word -->
@@ -15,9 +15,11 @@ const bad = page("Broken", `
   <a href="/missing">Missing page</a> <a href="/boom">Broken page</a> <a href="/print/report.pdf">Report</a>  <!-- routes 404/500/pdf type -->
   <button class="nofocus">Save</button>                                          <!-- focus focus-visible-2.4.7 -->
   <script>console.error("planted console error")</script>                       <!-- layout console-error -->
-`, ".nofocus:focus,.nofocus:focus-visible,.icon:focus,.icon:focus-visible{outline:none;box-shadow:none} *:focus{outline:none}");
+`, ".tiny a{display:inline-block;width:14px;height:14px;overflow:hidden;font-size:10px;line-height:14px;margin:0} .nofocus:focus,.nofocus:focus-visible,.icon:focus,.icon:focus-visible{outline:none;box-shadow:none} *:focus{outline:none}");
 
-const good = page("Fine", `<h1>All good</h1><p>Two items are due today.</p><p><a href="/">Back to the dashboard</a></p><button>Continue</button>`);
+// A clean page: explicit focus ring with 3:1+ in both themes, so the result doesn't depend on the platform's default ring.
+const good = page("Fine", `<h1>All good</h1><p>Two items are due today.</p><p><a href="/" style="display:inline-block;padding:4px 0">Back to the dashboard</a></p><button>Continue</button>`,
+  ":focus-visible{outline:2px solid #0645ad;outline-offset:2px} @media (prefers-color-scheme:dark){:focus-visible{outline-color:#9cf}}");
 const SEC = { "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'", "x-content-type-options": "nosniff", "referrer-policy": "same-origin" };
 
 Bun.serve({

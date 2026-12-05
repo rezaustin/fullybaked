@@ -40,7 +40,7 @@ test("layout: sideways scroll, past-right-edge and the console error", () => {
 });
 
 test("axe: contrast, button name, image alt, target size", () => {
-  for (const rule of ["color-contrast", "button-name", "image-alt", "target-size"]) expect(has("axe", rule, "home")).toBe(true);
+  for (const rule of ["color-contrast", "button-name", "image-alt", "target-size"]) expect([rule, has("axe", rule, "home")]).toEqual([rule, true]);
   expect(has("axe", null, "good")).toBe(false);
 });
 
@@ -56,7 +56,7 @@ test("probes: measured contrast, unnamed controls, placeholder-only label", () =
 
 test("focus: real Tab finds the controls with outline:none, not the clean page", () => {
   expect(has("focus", "focus-visible-2.4.7", "home")).toBe(true);
-  expect(byCheck.focus.some(f => f.sev === "fail" && (f.screens || []).includes("good"))).toBe(false);
+  expect(byCheck.focus.filter(f => f.sev === "fail" && (f.screens || []).includes("good")).map(f => f.text)).toEqual([]);
 });
 
 test("copy: leaked undefined, plural, lorem ipsum, doubled word; '1 items' reported once", () => {
