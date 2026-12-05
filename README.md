@@ -7,6 +7,23 @@ It combines the best parts of the tools we tried for Rez Hub into one Bun CLI wi
 Chrome is driven over the raw DevTools protocol, optional tools install themselves at pinned versions into
 `~/.cache/rez-audit`, and nothing is added to the app being audited.
 
+## Audit your own app in 3 commands
+
+You need [Bun](https://bun.sh) and Google Chrome.
+
+```
+git clone https://github.com/rezaustin/rez-audit && cd rez-audit
+bun bin/rez-audit.js init myapp https://your-app.example     # writes myapp.audit.js
+bun bin/rez-audit.js myapp.audit.js --quick                   # about a minute for a small site
+```
+
+The report is `audit-out/myapp/latest/report.md`. It also writes `report.json` and a screenshot of every screen.
+Drop `--quick` for every theme, larger text sizes and Lighthouse. To have rez-audit boot your app from its repo,
+sign in, or list screens, edit `myapp.audit.js` (see [Config](#config)). Exit code 1 means a `fail` finding, so the
+same command works as a CI gate.
+
+The config Rez Hub uses, as a fuller example:
+
 ```
 bun bin/rez-audit.js examples/rez-hub.audit.js          # the whole thing
 bun bin/rez-audit.js examples/rez-hub.audit.js --quick  # one theme, no larger text, no Lighthouse
