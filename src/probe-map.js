@@ -105,7 +105,8 @@ const RULES = {
     [/^constraints$/, "info", "input-constraints", x => `${x.selector || "input"}: ${x.issue || x.note || "missing input constraint"}`],
   ],
   ltr: [
-    [/^pluralCandidates$/, "warn", "plural", x => `${q(x.rendered)} — ${x.issue || "plural template"}`],
+    // "0 posts" is a style choice ("No posts yet"), and numbers in stat tiles and tables aren't empty states: info.
+    [/^pluralCandidates$/, x => (/zero/i.test(x.item.issue || "") ? "info" : "warn"), "plural", x => `${q(x.rendered)} — ${x.issue || "plural template"}`],
     [/^formatting\.ambiguousDates$/, "warn", "ambiguous-date", x => `ambiguous date ${q(x.rendered)}`],
     [/^formatting\.ungroupedNumbers$/, "info", "ungrouped-number", x => `${q(x.rendered)} — write ${x.suggested}`],
     [/^expansionHeadroom\.tightControls$/, x => (x.item.alreadyClipped ? "warn" : "info"), "no-headroom", x => `${q(x.text)} fills ${x.fill} of its box${x.alreadyClipped ? " and is already clipped" : ""}`],

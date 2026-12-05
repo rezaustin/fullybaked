@@ -72,7 +72,10 @@ export async function startTarget(cfg, { repo, log = () => {} }) {
   const cwd = fill(b.cwd || "{work}", vars);
   for (const cmd of b.seed || []) {
     const r = sh(fill(cmd, vars), { cwd, env });
-    if (r.code) throw new Error(`seed ${cmd.join(" ")} failed:\n${(r.err || r.out).slice(0, 400)}`);
+    if (r.code) {
+      const tail = s => s.trim().split("\n").slice(-15).join("\n").slice(-1500);
+      throw new Error(`seed failed (exit ${r.code}): ${fill(cmd, vars).join(" ").slice(0, 200)}${r.out.trim() ? `\n--- stdout\n${tail(r.out)}` : ""}${r.err.trim() ? `\n--- stderr\n${tail(r.err)}` : ""}${!r.out.trim() && !r.err.trim() ? "\n(no output)" : ""}`);
+    }
   }
   let errText = "";
   const proc = Bun.spawn(fill(b.cmd, vars), { cwd, env, stdout: "ignore", stderr: "pipe" });

@@ -13,7 +13,8 @@ import { tmpdir } from "node:os";
 import { fill } from "./config.js";
 import { resolveSource, startTarget } from "./target.js";
 import { launch } from "./chrome.js";
-import { Check, finish, skip, errored, diff } from "./findings.js";
+import { Check, finish, skip, errored, diff, identicalScreens } from "./findings.js";
+export { identicalScreens };
 import { readRegistry, tool, ensureNpmTools, npmPath, binPath, ROOT } from "./tools.js";
 import { LAYOUT, COPY, HREFS, EXTERNAL, TEXT_SCALE } from "./page-scripts.js";
 import { writeReport } from "./report.js";
@@ -33,6 +34,9 @@ export const normSel = s => String(s || "").replace(/:nth-(child|of-type)\(\d+\)
 const AXE_FAMILY = { "color-contrast": "contrast", "target-size": "target", "button-name": "name", "link-name": "name", "label": "name", "input-button-name": "name", "aria-command-name": "name", "select-name": "name", "aria-input-field-name": "name", "aria-toggle-field-name": "name", "image-alt": "alt" };
 // impeccable rules that restate another engine's finding: folded into it when that one fired on the same screen.
 const IMP_TWIN = { "low-contrast": ["color-contrast", "contrast-1.4.3", "contrast-unverifiable"], "tiny-text": ["small-text"], "skipped-heading": ["heading-order", "heading-skip"] };
+// impeccable rules about a CSS declaration, not an element: one finding for the whole app (with file:line when the
+// source scan finds it), not one per screen.
+const IMP_SITEWIDE = new Set(["overused-font", "single-font", "generic-font", "font-pairing", "flat-type-hierarchy", "pure-black-white", "gradient-text", "dark-glow"]);
 const GROUPED = new Set(["small-text", "fitts-hard-target", "contrast-unverifiable", "no-helper-text", "no-pointer-cursor", "input-constraints", "gestalt-proximity", "clipped", "no-headroom", "ungrouped-number", "concatenated-sentence"]);
 const LAYOUT_TWIN = { "sideways-scroll": "sideways-scroll", "past-right-edge": "past-right-edge" };
 const PROBE_FAMILY = { "contrast-1.4.3": "contrast", "target-size-2.5.8": "target", "name-4.1.2": "name", "img-alt-1.1.1": "alt" };
@@ -44,7 +48,7 @@ window.__rzHit = (el, rule) => { if (!el) return ""; const lab = el.closest("lab
   if (lab) { const r = lab.getBoundingClientRect(); if (r.width >= 24 && r.height >= 24) return "its label is the tap target (" + Math.round(r.width) + "×" + Math.round(r.height) + "px)"; }
   for (const ps of ["::after", "::before"]) { const c = getComputedStyle(el, ps); if (c.content && c.content !== "none" && c.position === "absolute" && c.pointerEvents !== "none") { const w = parseFloat(c.width), h = parseFloat(c.height); if (w >= 24 && h >= 24) return "hit area extended by " + ps + " (" + Math.round(w) + "×" + Math.round(h) + "px)"; } }
   return ""; };
-window.__rzState = el => { if (!el) return "missing"; if (el.closest("[inert]")) return "inert"; if (el.closest("[aria-hidden=true]")) return "aria-hidden"; if (el.matches(":disabled") || el.closest("[aria-disabled=true], fieldset:disabled")) return "disabled"; const r = el.getBoundingClientRect(); if (!r.width || !r.height) return "not rendered"; const cs = getComputedStyle(el); if (cs.visibility === "hidden" || cs.display === "none" || cs.opacity === "0") return "invisible"; if (r.right <= 0 || r.left >= innerWidth) return "off-screen"; return ""; }; true`;
+window.__rzState = el => { if (!el) return "missing"; if (el.closest("[inert]")) return "inert"; if (el.closest("[aria-hidden=true]")) return "aria-hidden"; if (el.matches(":disabled") || el.closest("[aria-disabled=true], fieldset:disabled")) return "disabled"; const r = el.getBoundingClientRect(); if (!r.width || !r.height) return "not rendered"; if (el.checkVisibility && !el.checkVisibility({ contentVisibilityAuto: true })) return "not rendered (collapsed or skipped)"; const cs = getComputedStyle(el); if (cs.visibility === "hidden" || cs.display === "none" || cs.opacity === "0") return "invisible"; if (r.right <= 0 || r.left >= innerWidth) return "off-screen"; return ""; }; true`;
 
 export const ALL = ["tests", "layout", "axe", "probes", "focus", "copy", "impeccable", "routes", "headers", "secrets", "lighthouse"];
 
@@ -150,7 +154,8 @@ export async function audit(cfg, opts = {}) {
       if (cfg.screens.discover) screens = (await page.run(cfg.screens.discover)) || [];
       if (cfg.screens.crawl) screens = await crawl(page, base, cfg.screens.crawl);
       if (opts.screens?.length) screens = screens.filter(s => opts.screens.includes(screenName(s)));
-      if (!screens.length) throw new Error("no screens found");
+      if (opts.changed) screens = changedScreens(screens, { repo, prev, cfg, log });
+      if (!screens.length) throw new Error(opts.changed ? "--changed: nothing to audit" : "no screens found");
       screensSeen = screens;
       const root = cfg.screenRoot || "";
       const show = async s => {
@@ -262,6 +267,7 @@ export async function audit(cfg, opts = {}) {
                 const tw = IMP_TWIN[rule] || [];
                 const twin = here(axeC, tw) || here(probeC, tw);
                 if (twin) { twin._units.add(unit); continue; }
+                if (IMP_SITEWIDE.has(rule)) { impC.add({ sev: "warn", rule, key: `sitewide|${rule}`, text: first(x.description || x.message || x.name || rule), units: [unit], ...at }); continue; }
                 impC.add({ sev: x.severity === "error" ? "fail" : "warn", rule, key: unit, text: first(x.description || x.message || x.name || rule) + (x.snippet ? ` — \`${String(x.snippet).slice(0, 80)}\`` : x.selector ? ` — \`${x.selector}\`` : ""), shot: shotFile, units: [unit], ...at });
               }
               if (r.code > 1 && !j) impC.note = "detector error: " + (r.err || r.out).trim().slice(0, 120);
@@ -295,6 +301,7 @@ export async function audit(cfg, opts = {}) {
       if (focusC) { focusC.note = `${cfg.focusTabs || 4} Tab presses per screen`; done(focusC); }
       if (copyC) {
         nearDuplicateNames(corpus, copyC);
+        identicalScreens(corpus, copyC);
         writeFileSync(join(OUT, "copy.txt"), [...corpus].map(([k, t]) => `=== ${k}\n${t}\n`).join("\n"));
         copyC.note = `${corpus.size} screens read → copy.txt`; done(copyC);
       }
@@ -304,7 +311,7 @@ export async function audit(cfg, opts = {}) {
           for (const dir of cfg.impeccable.source || []) {
             const r = sh([impBin, "detect", join(repo, dir), "--json", "--no-advisory"], { cwd: repo });
             let j = null; try { j = JSON.parse(r.out); } catch {}
-            for (const x of (Array.isArray(j) ? j : j?.findings || [])) { const rule = x.antipattern || x.rule || x.id; impC.add({ sev: "warn", rule, key: `${rule}|${x.file}:${x.line}`, units: [`imp:${rule}|${String(x.description || x.snippet || "").slice(0, 60)}`], where: `${relative(repo, x.file || "")}${x.line ? ":" + x.line : ""}`, text: first(x.description || x.message || x.name || rule) }); }
+            for (const x of (Array.isArray(j) ? j : j?.findings || [])) { const rule = x.antipattern || x.rule || x.id; impC.add({ sev: "warn", rule, key: IMP_SITEWIDE.has(rule) ? `sitewide|${rule}` : `${rule}|${x.file}:${x.line}`, units: [`imp:${rule}|${String(x.description || x.snippet || "").slice(0, 60)}`], where: `${relative(repo, x.file || "")}${x.line ? ":" + x.line : ""}`, text: first(x.description || x.message || x.name || rule) }); }
           }
           done(impC);
         }
@@ -338,7 +345,7 @@ export async function audit(cfg, opts = {}) {
         // Links to other sites (linkinator's job): HEAD, then GET if HEAD isn't allowed. Sign-in walls are fine.
         const ext = [...external].filter(([u]) => !/^https?:\/\/(localhost|127\.)/.test(u)).slice(0, cfg.routes.externalMax || 60);
         await Promise.all(ext.map(async ([u, screen]) => {
-          const get = m => fetch(u, { method: m, redirect: "follow", signal: AbortSignal.timeout(10000), headers: { "user-agent": "rez-audit link check" } });
+          const get = m => fetch(u, { method: m, redirect: "follow", signal: AbortSignal.timeout(10000), headers: { "user-agent": cfg.routes.userAgent || "link-check" } });
           let r = await get("HEAD").catch(e => ({ status: 0, statusText: e.name }));
           if ([0, 403, 404, 405, 410, 501].includes(r.status)) {
             const head = r.status; try { await r.body?.cancel?.(); } catch {}
@@ -372,6 +379,12 @@ export async function audit(cfg, opts = {}) {
           if (h.get("x-powered-by")) c.add({ sev: "info", rule: "x-powered-by", where, text: `X-Powered-By leaks "${h.get("x-powered-by")}"` });
         };
         need((await fetch(base + "/", { headers: { cookie } })).headers, `${cfg.url ? base : "booted app"} /`, base.startsWith("https"));
+        // A booted dev server often isn't what serves production (php -S ignores .htaccess, a CDN adds headers). When
+        // production URLs are listed, they are the truth and the dev server's header findings are only hints.
+        if (!cfg.url) for (const f of c.findings) {
+          if (cfg.headers.urls?.length) { f.sev = "info"; f.text += " (dev server: may differ from production, checked separately)"; }
+          else f.text += " (on the booted dev server; add headers.urls to check production)";
+        }
         for (const u of cfg.headers.urls || []) { const r = await fetch(u, { redirect: "follow" }).catch(() => null); if (r) need(r.headers, u, u.startsWith("https")); else c.add({ sev: "info", where: u, text: "unreachable" }); }
         for (const k of await page.cookies(base)) {
           const where = `cookie ${k.name}`;
@@ -410,8 +423,11 @@ export async function audit(cfg, opts = {}) {
         }
       }
     } catch (e) {
+      if (/^--changed: nothing/.test(e.message)) { for (const c of checks.filter(c => c.t0 && BROWSER.includes(c.id))) skip(c, "nothing changed since the last run", cfg, log); }
+      else {
       const c = mk("browser", "Browser run", "layout"); c.add({ sev: "fail", text: e.message.split("\n").slice(0, 3).join(" ") }); errored(c, e, cfg, log);
       if (target?.logs?.()) log(target.logs().slice(-500));
+      }
     } finally { cleanup(); }
   }
 
@@ -427,7 +443,7 @@ export async function audit(cfg, opts = {}) {
     done(c);
   }
 
-  const delta = diff(checks, prev);
+  const delta = diff(checks, prev, opts.screens?.length || opts.changed ? new Set(screensSeen.map(s => (mobileMeta ? s : screenName(s)))) : null);
   if (mobileMeta) screensSeen = mobileMeta.screens;
   const meta = { name: cfg.name, stamp, commit, platform: cfg.platform || "web", ...(mobileMeta ? { device: mobileMeta.device } : {}), screens: mobileMeta ? mobileMeta.screens : screensSeen.map(screenName), config: cfg.file, tool: `rez-audit ${JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version}`, viewports: mobileMeta ? [mobileMeta.device] : cfg.viewports.map(v => v.name), themes: quick ? cfg.themes.slice(0, 1) : cfg.themes, textScales: mobileMeta ? mobileMeta.sizes : quick ? [1] : cfg.textScales };
   let review = null;
@@ -465,6 +481,24 @@ async function crawl(page, base, max) {
     }
   }
   return [...seen];
+}
+
+// --changed: only the screens the change since the last run's commit can have touched. A screen is in when its name
+// appears in a changed file's path or in the diff; a change to shared files (styles, layouts, the app shell — config
+// `changed.global`) or a change that names no screen means every screen, so the shortcut never hides a regression.
+export function changedScreens(screens, { repo, prev, cfg, log }) {
+  const base = prev?.commit;
+  if (!repo || !base || !existsSync(join(repo, ".git"))) { log("--changed: no earlier run with a commit to compare with; auditing every screen"); return screens; }
+  const files = [...new Set([...sh(["git", "-C", repo, "diff", "--name-only", base]).out.split("\n"), ...sh(["git", "-C", repo, "ls-files", "--others", "--exclude-standard"]).out.split("\n")].filter(Boolean))];
+  if (!files.length) { log(`--changed: nothing changed since ${base}; nothing to audit`); return []; }
+  const global = new RegExp(cfg.changed?.global || "\\.(css|scss|sass|less)$|(^|/)(layout|app|main|index|base|theme|styles?|shell|_app|root)\\.[a-z]+$|package\\.json$|lock", "i");
+  const shared = files.filter(f => global.test(f));
+  if (shared.length) { log(`--changed: shared files changed (${shared.slice(0, 3).join(", ")}); auditing every screen`); return screens; }
+  const diffText = sh(["git", "-C", repo, "diff", base, "--", ...files.slice(0, 200)]).out.slice(0, 2_000_000).toLowerCase() + "\n" + files.join("\n").toLowerCase();
+  const hit = screens.filter(s => { const n = screenName(s).toLowerCase().replace(/[_-]+/g, "[_-]?"); return n.length >= 3 && new RegExp(`(^|[^a-z0-9])${n}([^a-z0-9]|$)`).test(diffText); });
+  if (!hit.length) { log(`--changed: ${files.length} file${files.length === 1 ? "" : "s"} changed but none names a screen; auditing every screen`); return screens; }
+  log(`--changed: ${hit.length} of ${screens.length} screens (${hit.map(screenName).slice(0, 8).join(", ")}) from ${files.length} changed file${files.length === 1 ? "" : "s"} since ${base}`);
+  return hit;
 }
 
 // Names that differ by one letter across screens (Limo/Lemo): the drift ux-ui-audit's parity pass looks for.

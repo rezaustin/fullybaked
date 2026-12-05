@@ -8,6 +8,7 @@ import { boxContrast, hex } from "./png.js";
 
 const ASSET_NAME = /^(ic|img|btn|icon|image|button|imageview|view|nav)[_-]?\w*$|^IMG_\d+|\.(png|jpe?g|svg|pdf)$|^[a-z]+(_[a-z0-9]+)+$|^button\d*$|^R\.id\./i;
 const COPY_RULES = [
+  ["server-error-text", "fail", /(Fatal error|Parse error|Uncaught \w*(Exception|Error)|Traceback \(most recent call last\)|Stack trace:|(^|\s)(Warning|Notice|Deprecated): .{0,200} on line \d+|Exception in thread|Internal Server Error|SQLSTATE\[|Whoops, looks like something went wrong|at [\w.$<>]+ \([^)]*:\d+:\d+\))/],
   ["leaked-value", "fail", /(^|[\s(:])(undefined|NaN|\[object Object\]|Invalid Date|null)([\s).,:]|$)/],
   ["template-leak", "fail", /\{\{[^}]*\}\}|\$\{[^}]*\}|%[sd@]\b|%\d\$[sd@]|__[A-Z_]+__/],
   ["placeholder-copy", "warn", /\b(lorem ipsum|dolor sit amet|TODO|FIXME|TBD|asdf|placeholder text|sample text)\b/i],

@@ -1,4 +1,4 @@
-// Vendored verbatim from https://github.com/uxbyissa/ux-ui-audit (scripts/probe-ltr.js, v1.0.0), MIT — see LICENSE in this folder.
+// Vendored from https://github.com/uxbyissa/ux-ui-audit (scripts/probe-ltr.js, v1.0.0), MIT — see LICENSE in this folder. Changes marked "rez-audit:".
 /**
  * probe-ltr.js — LTR / English localisation probe
  *
@@ -22,6 +22,8 @@
     const r = rect(el);
     if (!r.width || !r.height) return false;
     const cs = getComputedStyle(el);
+    // rez-audit: content of a closed <details> (and other skipped content) keeps a size but isn't shown.
+    if (el.checkVisibility && !el.checkVisibility({ contentVisibilityAuto: true })) return false;
     return cs.visibility !== "hidden" && cs.display !== "none" && cs.opacity !== "0";
   };
   const path = (el) => {

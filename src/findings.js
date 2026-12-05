@@ -9,7 +9,7 @@ export class Check {
   add(f) {
     const key = f.key || `${f.rule || ""}|${f.where || ""}|${f.text}`;
     const had = this.seen.get(key);
-    if (had) { if (f.example && had._ex) had._ex.add(f.example); for (const k of ["screen", "viewport", "theme"]) if (f[k]) had._at[k].add(f[k]); for (const u of f.units || []) had._units.add(u); for (const e of f.els || []) had._els.add(e); return had; }
+    if (had) { if (!had.where && f.where) had.where = f.where; if (f.example && had._ex) had._ex.add(f.example); for (const k of ["screen", "viewport", "theme"]) if (f[k]) had._at[k].add(f[k]); for (const u of f.units || []) had._units.add(u); for (const e of f.els || []) had._els.add(e); return had; }
     const x = { sev: f.sev || "warn", rule: f.rule, where: f.where || "", text: f.text, ...(f.evidence ? { evidence: f.evidence } : {}), ...(f.shot ? { shot: f.shot } : {}), key: `${this.id}|${key}` };
     Object.defineProperty(x, "_units", { value: new Set(f.units || []), enumerable: false, writable: true });
     if (f.example) Object.defineProperty(x, "_ex", { value: new Set([f.example]), enumerable: false, writable: true });
@@ -48,14 +48,30 @@ export function finish(c, cfg, log = () => {}) {
 export const skip = (c, why, cfg, log) => { c.status = "skip"; c.note = why; return finish(c, cfg, log); };
 export const errored = (c, e, cfg, log) => { c.status = "error"; c.note = String(e?.message || e).split("\n")[0].slice(0, 200); return finish(c, cfg, log); };
 
-/** Marks findings new since `prev` (a report.json) and lists the ones that went away. */
-export function diff(checks, prev) {
+/** Marks findings new since `prev` (a report.json) and lists the ones that went away. With `screens` (a partial run:
+ *  --screens or --changed), findings that belong only to screens that weren't audited can't have been fixed. */
+export function diff(checks, prev, screens = null) {
   if (!prev) return null;
   const ran = new Set(checks.filter(c => c.status !== "skip").map(c => c.id));
-  const before = new Map(prev.checks.filter(c => ran.has(c.id)).flatMap(c => c.findings.filter(f => f.sev !== "info").map(f => [f.key, { ...f, check: c.title }])));
+  const inRun = f => !screens || !f.screens?.length || f.screens.some(s => screens.has(s));
+  const before = new Map(prev.checks.filter(c => ran.has(c.id)).flatMap(c => c.findings.filter(f => f.sev !== "info" && inRun(f)).map(f => [f.key, { ...f, check: c.title }])));
   const now = new Set();
   let added = 0;
   for (const c of checks) for (const f of c.findings) { now.add(f.key); if (f.sev !== "info" && !before.has(f.key)) { f.new = true; added++; } }
   const fixed = [...before.values()].filter(f => !now.has(f.key));
   return { since: prev.stamp, added, fixed };
+}
+
+// Screens that all show the same words are usually one page wearing many names: a redirect, a sign-in wall, an
+// error page. A run that "passes" on them has tested nothing.
+export function identicalScreens(corpus, c) {
+  const by = new Map();
+  for (const [screen, t] of corpus) { const k = t.replace(/\s+/g, " ").trim(); by.set(k, [...(by.get(k) || []), screen]); }
+  for (const [text, screens] of by) {
+    if (screens.length < 2) continue;
+    const all = screens.length === corpus.size;
+    if (!all && screens.length < 3) continue;
+    c.add({ sev: "warn", rule: "identical-screens", key: `identical|${screens.join(",")}`, where: screens.slice(0, 6).join(", ") + (screens.length > 6 ? ` +${screens.length - 6}` : ""),
+      text: `${all ? "every screen" : `${screens.length} screens`} show${all ? "s" : ""} the same words ("${text.slice(0, 60)}${text.length > 60 ? "…" : ""}"): a redirect, a sign-in wall or an error page? Findings on them say little about the real screens` });
+  }
 }

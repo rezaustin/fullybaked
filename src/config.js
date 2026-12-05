@@ -30,7 +30,7 @@ export const DEFAULTS = {
   textScales: [1, 2],
   textScaleScript: null,     // (scale) => "js applied after load"; default: root font-size × scale
   ignoreConsole: [],         // regex strings for console errors to ignore
-  routes: { extra: [], fromSource: [], skip: "^/(signout|logout|signin|auth|api/)", infoStatus: [] },
+  routes: { extra: [], fromSource: [], skip: "^/(signout|logout|signin|auth|api/)", infoStatus: [], userAgent: "link-check" },
   headers: { urls: [] },     // extra live URLs to check headers on (the booted/target app is always checked)
   tests: null,               // { cmd: ["bun", "test"], cwd: "{repo}", env: {} }
   impeccable: { source: [] },// source dirs (relative to {repo}) for impeccable's static scan

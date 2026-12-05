@@ -45,10 +45,10 @@ bun bin/rez-audit.js my-app.audit.js --deep         # plus an agent review (spen
 | | `focus` | real Tab key presses, then the focused element's ring: missing indicator (2.4.7), ring contrast under 3:1 (1.4.11), focusable `div`s with no role | ux-ui-audit |
 | | `impeccable` | design anti-patterns on the rendered page (over the same CDP session) and in the source | impeccable |
 | | `routes` | every visible same-origin link plus routes found in source: 5xx, 404, slow, PDFs served as HTML; links to other sites that 404; pages that answer HEAD differently from GET | built in |
-| | `headers` | CSP (and unsafe-inline without nonces), nosniff, referrer, framing, HSTS, Permissions-Policy, cookie HttpOnly/SameSite/Secure | built in |
+| | `headers` | CSP (and unsafe-inline without nonces), nosniff, referrer, framing, HSTS, Permissions-Policy, cookie HttpOnly/SameSite/Secure; with `headers.urls`, production is the truth and the booted dev server's header findings drop to info | built in |
 | | `secrets` | gitleaks over the source, when installed | gitleaks |
 | | `lighthouse` | performance, accessibility, best practices, SEO, attached to the same signed-in Chrome | Lighthouse |
-| reading pass | `copy` | leaked `undefined`/`NaN`/`[object Object]`, template leaks, lorem ipsum/TODO, doubled words, "1 items", ambiguous dates, clipped text, case drift, near-duplicate names across screens, dead-end empty states; every screen's words saved to `copy.txt` | ux-ui-audit LTR probe + built in |
+| reading pass | `copy` | error pages served as 200 (`Fatal error`, `Uncaught …Exception`, tracebacks, stack traces), screens that all show the same words (a redirect, sign-in wall or error page), leaked `undefined`/`NaN`/`[object Object]`, template leaks, lorem ipsum/TODO, doubled words, "1 items", ambiguous dates, clipped text, case drift, near-duplicate names across screens, dead-end empty states; every screen's words saved to `copy.txt` | ux-ui-audit LTR probe + built in |
 
 ### Mobile apps (iOS and Android)
 
@@ -143,6 +143,8 @@ rez-audit [run] <config>        run every layer
                                                      mobile: mobile-a11y mobile-layout mobile-contrast mobile-copy mobile-stability)
     --skip=lighthouse           all but these
     --screens=home,tasks        just these screens
+    --changed                   only screens the change since the last run touched (web): a screen whose name is in a
+                                changed path or the diff; shared files (styles, layouts, the app shell) mean every screen
     --repo=/path                audit this source folder (a worktree, say) instead of the config's — read only
     --out=dir                   report folder (default ./audit-out/<name>)
     --scout [--apply]           also re-rank the toolset
@@ -185,7 +187,8 @@ mobile app needs `platform` and `app`. Examples: [`examples/web-app.audit.js`](e
 | `waitMs` | `500` | settle time after showing each screen |
 | `focusTabs` | `4` | web: Tab presses per screen for the focus check |
 | `tests` | — | `{ cmd, cwd, env }` |
-| `routes` | | web: `{ extra: [], fromSource: [{ file, pattern }], skip: "regex", infoStatus: [{ status, path }], external: true, externalMax: 60 }` |
+| `routes` | | web: `{ extra: [], fromSource: [{ file, pattern }], skip: "regex", infoStatus: [{ status, path }], external: true, externalMax: 60, userAgent: "link-check" }` — `userAgent` is what links to other sites see (neutral by default) |
+| `changed` | | `{ global: "regex" }`: files that touch every screen, for `--changed` (default: stylesheets, layout/app/main/index/theme files, package.json, lockfiles) |
 | `headers` | | web: `{ urls: [] }` extra live URLs |
 | `impeccable` | | web: `{ source: ["public"] }` dirs for the static scan |
 | `lighthouse` | | web: `{ paths: ["/"], formFactors: ["mobile", "desktop"] }` |
@@ -197,6 +200,20 @@ mobile app needs `platform` and `app`. Examples: [`examples/web-app.audit.js`](e
 | `scoutWeekly` | `false` | run the scout when the last one is a week old |
 
 Placeholders in `boot`, `tests` and `source`: `{repo}` `{work}` `{port}` `{bun}` `{home}`.
+
+Seeding: put anything longer than one command in a script file in the app's repo and call it, so a failure shows
+its own line numbers (a failing seed prints its exit code, stdout and stderr):
+
+```js
+source: { path: "../my-php-app" },
+boot: {
+  seed: [["php", "{repo}/scripts/seed-sample.php", "{work}/app.sqlite"]],   // or ["{bun}", "{repo}/scripts/seed.js"]
+  cmd: ["php", "-S", "127.0.0.1:{port}", "-t", "{repo}/public"],
+  env: { APP_DB: "{work}/app.sqlite" },
+  health: "/",
+},
+headers: { urls: ["https://my-app.example/"] },   // production headers; the dev server's become info
+```
 
 ## Agent review cost
 

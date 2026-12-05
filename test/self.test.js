@@ -2,11 +2,12 @@
 // target is booted, run every offline layer, and check each planted defect is caught — and the clean page stays clean.
 
 import { test, expect, beforeAll, afterAll } from "bun:test";
-import { mkdtempSync, rmSync, existsSync, readFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, rmSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { loadConfig, fill } from "../src/config.js";
-import { audit } from "../src/audit.js";
+import { audit, identicalScreens, changedScreens } from "../src/audit.js";
+import { startTarget } from "../src/target.js";
 import { Check, finish, diff } from "../src/findings.js";
 import { freePort } from "../src/target.js";
 import { findChrome } from "../src/chrome.js";
@@ -112,6 +113,45 @@ test("ignore and severity overrides; diff marks new and fixed", () => {
   expect(d.added).toBe(1);
   expect(d.fixed.map(f => f.rule)).toEqual(["gone"]);
   expect(now[0].findings.find(f => f.rule === "fresh").new).toBe(true);
+});
+
+test("an error page served with 200 fails the copy check; a labelled field in a closed <details> has a name", () => {
+  expect((byCheck.copy || []).some(f => f.rule === "server-error-text" && f.sev === "fail" && (f.screens || []).includes("home"))).toBe(true);
+  expect((byCheck.probes || []).some(f => f.rule === "name-4.1.2" && f.sev !== "info" && (f.screens || []).includes("good"))).toBe(false);
+});
+
+test("screens that all show the same words warn (a redirect, sign-in wall or error page)", () => {
+  const c = new Check("copy", "Copy"); identicalScreens(new Map([["a", "Sign in"], ["b", "Sign in"], ["c", "Sign in"]]), c);
+  expect(finish(c, {}).findings[0]).toMatchObject({ sev: "warn", rule: "identical-screens" });
+  const d = new Check("copy", "Copy"); identicalScreens(new Map([["a", "Home"], ["b", "Tasks"], ["c", "Home"]]), d);
+  expect(finish(d, {}).findings.length).toBe(0);
+});
+
+test("--changed picks the screens a change names; shared files mean every screen", () => {
+  const repo = mkdtempSync(join(tmpdir(), "rez-audit-git-"));
+  const git = (...a) => Bun.spawnSync(["git", "-C", repo, ...a], { env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" } });
+  git("init", "-q"); Bun.write(join(repo, "tasks.js"), "a"); Bun.spawnSync(["sleep", "0.1"]);
+  writeFileSync(join(repo, "tasks.js"), "a"); writeFileSync(join(repo, "app.css"), "a"); git("add", "-A"); git("commit", "-qm", "x");
+  const commit = new TextDecoder().decode(git("rev-parse", "--short", "HEAD").stdout).trim();
+  const log = () => {}, screens = ["/", "/tasks", "/settings"];
+  expect(changedScreens(screens, { repo, prev: { commit }, cfg: {}, log })).toEqual([]);
+  writeFileSync(join(repo, "tasks.js"), "b");
+  expect(changedScreens(screens, { repo, prev: { commit }, cfg: {}, log })).toEqual(["/tasks"]);
+  writeFileSync(join(repo, "app.css"), "b");
+  expect(changedScreens(screens, { repo, prev: { commit }, cfg: {}, log })).toEqual(screens);
+  rmSync(repo, { recursive: true, force: true });
+});
+
+test("a partial run doesn't call the other screens' findings fixed", () => {
+  const mk = list => { const c = new Check("x", "X"); for (const [t, s] of list) c.add({ sev: "fail", rule: t, text: t, screen: s, viewport: "phone" }); return finish(c, {}); };
+  const prev = { stamp: "then", checks: [mk([["a", "home"], ["b", "tasks"]])] };
+  expect(diff([mk([["a", "home"]])], prev, new Set(["home"])).fixed.length).toBe(0);
+  expect(diff([mk([["a", "home"]])], prev).fixed.map(f => f.rule)).toEqual(["b"]);
+});
+
+test("a failing seed says its exit code and output", async () => {
+  const e = await startTarget({ boot: { seed: [["sh", "-c", "echo seeding; echo 'PHP Fatal error: boom' >&2; exit 3"]], cmd: ["true"] }, avoidPorts: [] }, { repo: tmpdir(), log: () => {} }).then(() => null, e => e);
+  expect(e.message).toMatch(/exit 3/); expect(e.message).toMatch(/stdout\nseeding/); expect(e.message).toMatch(/stderr\nPHP Fatal error: boom/);
 });
 
 test("freePort avoids listed ports", async () => {

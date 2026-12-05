@@ -5,8 +5,10 @@ This repository contains code copied from, or derived from, the following works.
 
 1. ux-ui-audit — https://github.com/uxbyissa/ux-ui-audit (v1.0.0)
    Copyright (c) 2026 UXBYISSA (uxbyissa.com). MIT License.
-   Copied verbatim (one attribution line added at the top of each file):
+   Copied (one attribution line added at the top of each file):
      vendor/ux-ui-audit/probe-core.js, probe-heuristics.js, probe-perception.js, probe-focus.js, probe-ltr.js
+   Modified (marked "rez-audit:"): probe-core.js accName() falls back to textContent for labels that aren't
+   rendered; each probe's visible() also asks checkVisibility(), so content of a closed <details> is skipped.
    Excerpted: vendor/ux-ui-audit/READING-PASS.md (sections of SKILL.md).
    Full licence text: vendor/ux-ui-audit/LICENSE.
 

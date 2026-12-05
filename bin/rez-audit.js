@@ -26,6 +26,7 @@ const HELP = `rez-audit — one audit for web, iOS and Android apps
       --only=axe,probes,...     just these checks (${ALL.join(", ")})
       --skip=lighthouse,...     all but these
       --screens=home,tasks      just these screens
+      --changed                 only screens the change since the last run touched (web; shared files → all)
       --repo=/path              use this source folder instead of the config's (read only)
       --out=dir                 report folder (default ./audit-out/<name>)
       --scout                   also re-rank the toolset (and --apply to act on it)
@@ -79,7 +80,7 @@ try {
   const lastScout = existsSync(outRoot) ? readdirSync(outRoot).filter(f => /^scout-.*\.json$/.test(f)).sort().pop() : null;
   const weekly = cfg.scoutWeekly && (!lastScout || (Date.now() - Date.parse(lastScout.slice(6, 16))) / 864e5 >= 7);
   const r = await audit(cfg, {
-    log, quick: !!flags.quick, deep: !!flags.deep, only: list(flags.only), skip: list(flags.skip), screens: list(flags.screens),
+    log, quick: !!flags.quick, deep: !!flags.deep, only: list(flags.only), skip: list(flags.skip), screens: list(flags.screens), changed: !!flags.changed,
     repo: typeof flags.repo === "string" ? flags.repo : null, out: outRoot, scout: !!flags.scout || weekly, apply: !!flags.apply,
   });
   const failOn = flags["fail-on"] || "fail";

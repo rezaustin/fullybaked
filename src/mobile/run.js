@@ -7,6 +7,7 @@ import { iosDriver } from "./ios.js";
 import { androidDriver } from "./android.js";
 import { decodePng } from "./png.js";
 import { screenFindings, screenText } from "./checks.js";
+import { identicalScreens } from "../findings.js";
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const slug = s => String(s).replace(/[^\w.-]+/g, "_");
@@ -39,7 +40,7 @@ export async function mobileRun(cfg, { want, mk, done, SHOTS, OUT, log, quick })
   let screens = (cfg.screens?.list || []).map(s => typeof s === "string" ? (/^[a-z][\w+.-]*:/.test(s) ? { name: s.replace(/^[a-z][\w+.-]*:\/*/, "") || "home", open: s } : { name: s }) : s);
   if (!screens.length) screens = [{ name: "launch" }];
   if (cfg.only?.length) screens = screens.filter(s => cfg.only.includes(s.name));
-  const states = new Map(), corpus = [], launches = [];
+  const states = new Map(), corpus = [], launches = [], words = new Map();
   try {
     for (const appearance of appearances) {
       d.appearance(appearance);
@@ -66,7 +67,7 @@ export async function mobileRun(cfg, { want, mk, done, SHOTS, OUT, log, quick })
             if (d.shot(file)) try { img = decodePng(readFileSync(file)); px = tree.screen?.w ? img.w / tree.screen.w : null; } catch (e) { log(`screenshot: ${e.message}`); }
             const state = { screen: s.name, appearance, size, platform: d.platform, unit: d.unit, minTarget: cfg.minTarget || d.minTarget, tree, img, px };
             states.set(`${s.name}|${appearance}|${size}`, state);
-            if (size === sizes[0] && appearance === appearances[0]) corpus.push(`=== ${s.name} ===\n${screenText(tree)}`);
+            if (size === sizes[0] && appearance === appearances[0]) { corpus.push(`=== ${s.name} ===\n${screenText(tree)}`); words.set(s.name, screenText(tree)); }
             const base = states.get(`${s.name}|${appearance}|default`);
             for (const f of screenFindings(state, size === "default" ? null : base)) {
               const c = checks[f.check.replace("mobile-", "")]; if (!c) continue;
@@ -89,6 +90,7 @@ export async function mobileRun(cfg, { want, mk, done, SHOTS, OUT, log, quick })
     }
   } finally { d.restore(); }
   writeFileSync(join(OUT, "copy.txt"), corpus.join("\n\n") + "\n");
+  if (checks.copy && words.size > 1) identicalScreens(words, checks.copy);   // steps that never left the first screen
   for (const c of Object.values(checks)) if (c) { c.note = `${screens.length} screen${screens.length === 1 ? "" : "s"} × ${appearances.length} appearance${appearances.length === 1 ? "" : "s"} × ${sizes.length} text size${sizes.length === 1 ? "" : "s"} on ${d.device}`; done(c); }
   return { screens: screens.map(s => s.name), device: d.device, platform: d.platform, appearances, sizes };
 }

@@ -45,6 +45,7 @@ export const COPY = root => `(() => {
   const out = [];
   const lines = text.split("\\n").concat(attrs);
   const RULES = [
+    ["server-error-text", "fail", /(Fatal error|Parse error|Uncaught \\w*(Exception|Error)|Traceback \\(most recent call last\\)|Stack trace:|(^|\\s)(Warning|Notice|Deprecated): .{0,200} on line \\d+|Exception in thread|Internal Server Error|SQLSTATE\\[|Whoops, looks like something went wrong|at [\\w.$<>]+ \\([^)]*:\\d+:\\d+\\))/],
     ["leaked-value", "fail", /(^|[\\s(:])(undefined|NaN|\\[object Object\\]|Invalid Date|null)([\\s).,:]|$)/],
     ["template-leak", "fail", /\\{\\{[^}]*\\}\\}|\\$\\{[^}]*\\}|%[sd]\\b|__[A-Z_]+__/],
     ["placeholder-copy", "warn", /\\b(lorem ipsum|dolor sit amet|TODO|FIXME|TBD|XXX|asdf|placeholder text|sample text|test test)\\b/i],
