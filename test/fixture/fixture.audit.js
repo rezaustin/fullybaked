@@ -14,4 +14,5 @@ export default {
     { name: "Save the dashboard", start: "/", maxTaps: 1, steps: [{ tap: "Save" }, { expect: { text: "Saved", timeout: 800 } }] },
   ],
   flowViewports: ["phone"],
+  sourceScan: { dirs: ["server.js"] },
 };

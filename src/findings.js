@@ -71,8 +71,10 @@ export function identicalScreens(corpus, c) {
   for (const [text, screens] of by) {
     if (screens.length < 2) continue;
     const all = screens.length === corpus.size;
-    if (!all && screens.length < 3) continue;
-    c.add({ sev: "warn", rule: "identical-screens", key: `identical|${screens.join(",")}`, where: screens.slice(0, 6).join(", ") + (screens.length > 6 ? ` +${screens.length - 6}` : ""),
-      text: `${all ? "every screen" : `${screens.length} screens`} show${all ? "s" : ""} the same words ("${text.slice(0, 60)}${text.length > 60 ? "…" : ""}"): a redirect, a sign-in wall or an error page? Findings on them say little about the real screens` });
+    const where = screens.slice(0, 6).join(", ") + (screens.length > 6 ? ` +${screens.length - 6}` : "");
+    // Two addresses, one screen: usually a deep link that silently falls back to another screen.
+    const text2 = screens.length === 2 && !all ? `${screens[1]} shows exactly what ${screens[0]} shows ("${text.slice(0, 50)}${text.length > 50 ? "…" : ""}"): a deep link that falls back without saying so? Open the thing it names, or say it's gone` : "";
+    c.add({ sev: "warn", rule: "identical-screens", key: `identical|${screens.join(",")}`, where,
+      text: text2 || `${all ? "every screen" : `${screens.length} screens`} show${all ? "s" : ""} the same words ("${text.slice(0, 60)}${text.length > 60 ? "…" : ""}"): a redirect, a sign-in wall or an error page? Findings on them say little about the real screens` });
   }
 }

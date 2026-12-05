@@ -24,6 +24,8 @@ import { probeFindings } from "./probe-map.js";
 import { mobileRun } from "./mobile/run.js";
 import { runFlows } from "./flows.js";
 import { hoistShared } from "./noise.js";
+import { CRAFT, VIEWPORT_META, zoomBlocked, PHONE_AGENTS } from "./craft.js";
+import { scanSource, defaultSourceDirs } from "./source-scan.js";
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const sh = (cmd, opts = {}) => { const r = Bun.spawnSync(cmd, { stdout: "pipe", stderr: "pipe", ...opts }); return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() }; };
@@ -54,7 +56,7 @@ window.__rzHit = (el, rule) => { if (!el) return ""; const lab = el.closest("lab
   return ""; };
 window.__rzState = el => { if (!el) return "missing"; if (el.closest("[inert]")) return "inert"; if (el.closest("[aria-hidden=true]")) return "aria-hidden"; if (el.matches(":disabled") || el.closest("[aria-disabled=true], fieldset:disabled")) return "disabled"; const r = el.getBoundingClientRect(); if (!r.width || !r.height) return "not rendered"; if (el.checkVisibility && !el.checkVisibility({ contentVisibilityAuto: true })) return "not rendered (collapsed or skipped)"; const cs = getComputedStyle(el); if (cs.visibility === "hidden" || cs.display === "none" || cs.opacity === "0") return "invisible"; if (r.right <= 0 || r.left >= innerWidth) return "off-screen"; return ""; }; true`;
 
-export const ALL = ["tests", "layout", "axe", "probes", "focus", "copy", "impeccable", "flows", "routes", "headers", "secrets", "lighthouse"];
+export const ALL = ["tests", "layout", "axe", "probes", "craft", "focus", "copy", "impeccable", "flows", "routes", "headers", "source", "secrets", "lighthouse"];
 
 export async function audit(cfg, opts = {}) {
   const log = opts.log || console.log;
@@ -111,6 +113,18 @@ export async function audit(cfg, opts = {}) {
     }
   }
 
+  // Source patterns: native dialogs, hover-only tooltips, fake buttons, zoom blocks, layout transitions, giant files.
+  if (want("source") && cfg.sourceScan?.scan !== false) {
+    const c = mk("source", "Front-end source patterns (static)", "code");
+    if (!repo) skip(c, "no source", cfg, log);
+    else {
+      const dirs = cfg.sourceScan?.dirs || (cfg.impeccable.source?.length ? cfg.impeccable.source : defaultSourceDirs(repo));
+      for (const f of scanSource(repo, dirs, cfg.sourceScan || {})) c.add({ ...f, units: [`src:${f.rule}`] });
+      c.note = dirs.join(", ") || "no front-end folders found";
+      done(c);
+    }
+  }
+
   // Native apps: the iOS Simulator or an Android device/emulator instead of a browser.
   const MOBILE = cfg.platform === "ios" || cfg.platform === "android";
   let mobileMeta = null;
@@ -123,7 +137,7 @@ export async function audit(cfg, opts = {}) {
   }
 
   // The browser layers.
-  const BROWSER = ["layout", "axe", "probes", "focus", "copy", "impeccable", "flows", "routes", "headers", "lighthouse"];
+  const BROWSER = ["layout", "axe", "probes", "craft", "focus", "copy", "impeccable", "flows", "routes", "headers", "lighthouse"];
   let target = null, page = null, scratch = null;
   const cleanup = () => { try { page?.close(); } catch {} try { target?.stop(); } catch {} if (scratch) try { rmSync(scratch, { recursive: true, force: true }); } catch {} };
   process.once("SIGINT", () => { cleanup(); process.exit(130); });
@@ -139,7 +153,7 @@ export async function audit(cfg, opts = {}) {
       const layoutC = want("layout") ? mk("layout", "Layout & errors (every viewport × text scale)", "layout") : null;
       const ignoreConsole = (cfg.ignoreConsole || []).map(r => new RegExp(r, "i"));
       page.on(d => {
-        if (!layoutC) return;
+        if (!layoutC || !layoutC.seen) return;   // finished: later reloads (the zoom pass) report nothing
         const at = { screen: ctx.screen, viewport: ctx.viewport, theme: ctx.theme };
         if (d.method === "Runtime.exceptionThrown") { const m = (d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text || "").split("\n")[0]; layoutC.add({ sev: "fail", rule: "script-error", text: `script error: ${m.slice(0, 200)}`, units: [`sc:script-error|${m.slice(0, 60)}`], ...at }); }
         if (d.method === "Runtime.consoleAPICalled" && d.params.type === "error") { const m = d.params.args.map(a => a.value ?? a.description ?? "").join(" ").slice(0, 200); if (!ignoreConsole.some(r => r.test(m))) layoutC.add({ sev: "fail", rule: "console-error", text: `console error: ${m}`, units: [`sc:console-error|${m.slice(0, 60)}`], ...at }); }
@@ -175,6 +189,7 @@ export async function audit(cfg, opts = {}) {
       const scales = quick ? [] : cfg.textScales.filter(s => s !== 1);
       const axeC = want("axe") ? mk("axe", "Accessibility (axe-core, WCAG 2.2 AA)", "a11y") : null;
       const probeC = want("probes") ? mk("probes", "Measured UX probes (ux-ui-audit)", "ux") : null;
+      const craftC = want("craft") ? mk("craft", "Visual craft (shape contrast, colour-only status, cut-off text, zoom)", "a11y") : null;
       const focusC = want("focus") ? mk("focus", "Keyboard focus (real Tab presses)", "a11y") : null;
       const copyC = want("copy") ? mk("copy", "Copy & reading pass", "copy") : null;
       const impC = want("impeccable") ? mk("impeccable", "Design anti-patterns (impeccable)", "design") : null;
@@ -244,6 +259,10 @@ export async function audit(cfg, opts = {}) {
                 await addProbe(probeC, probeFindings("perc", await evalJSON(P.perc), pctx));
                 if (copyC) await addProbe(copyC, probeFindings("ltr", await evalJSON(P.ltr), pctx));
               }
+            }
+            if (craftC) for (const p of (await page.run(CRAFT(root)).catch(() => [])) || []) {
+              if (ti > 0 && p.rule !== "shape-contrast-1.4.11") continue;   // only contrast depends on the theme
+              craftC.add({ sev: p.sev, rule: p.rule, key: `${p.rule}|${name}`, text: p.text, example: p.example, shot: p.sev === "info" ? undefined : shotFile, units: [`craft:${p.rule}|${p.key}@${v.name}${p.rule.startsWith("shape") ? "/" + theme : ""}`], ...at });
             }
             if (copyC && ti === 0) {
               const r = await page.run(COPY(root)).catch(() => null);
@@ -324,6 +343,28 @@ export async function audit(cfg, opts = {}) {
       if (layoutC) { layoutC.note = `${matrix}, text ${[1, ...scales].join("/")}×`; done(layoutC); }
       if (axeC) { axeC.note ||= matrix; done(axeC); }
       if (probeC) { hoistShared(probeC, screens.length); probeC.note = matrix; done(probeC); }
+      if (craftC) {
+        // Zoom: the viewport meta as desktop, iPhone and Android see it (apps add the block for one platform only).
+        const ua = await page.run("navigator.userAgent").catch(() => "");
+        const phone = viewports.find(v => v.mobile) || { name: "phone", w: 393, h: 852, dpr: 3, mobile: true };
+        const seen = [];
+        for (const [who, agent] of [["desktop", null], ...Object.entries(PHONE_AGENTS)]) {
+          try {
+            if (agent) { await page.send("Emulation.setUserAgentOverride", { userAgent: agent, platform: who === "iPhone" ? "iPhone" : "Linux armv8l" }); await page.viewport(phone); }
+            await reload(); await show(screens[0]);
+            const meta = await page.run(VIEWPORT_META).catch(() => null), bad = zoomBlocked(meta);
+            seen.push(`${who}: ${meta ?? "no viewport meta"}`);
+            if (bad) craftC.add({ sev: "fail", rule: "zoom-blocked-1.4.4", key: `zoom|${bad}`, where: "all screens", text: `pinch-zoom is blocked (${bad}) as ${who}`, evidence: `viewport meta: ${meta}`, units: [`craft:zoom|${who}`] });
+          } catch (e) { seen.push(`${who}: ${e.message}`); }
+        }
+        // Fold the per-agent duplicates into one finding that names every platform it hits.
+        const z = craftC.findings.filter(f => f.rule === "zoom-blocked-1.4.4");
+        for (const f of z) { const whos = seen.filter(s => s.includes(f.evidence.replace("viewport meta: ", ""))).map(s => s.split(":")[0]); f.text = f.text.replace(/as \w+$/, `as ${whos.join(", ")} see${whos.length === 1 ? "s" : ""} it`) + (whos.includes("desktop") ? "" : ": a desktop browser never shows it, so axe misses it"); }
+        await page.send("Emulation.setUserAgentOverride", { userAgent: ua }).catch(() => {});
+        await page.viewport(viewports[0]).catch(() => {}); await reload().catch(() => {});
+        hoistShared(craftC, screens.length);
+        craftC.note = `${matrix} · viewport ${seen.length} agents`; done(craftC);
+      }
       if (focusC) { focusC.note = `${cfg.focusTabs || 4} Tab presses per screen`; done(focusC); }
       if (copyC) {
         nearDuplicateNames(corpus, copyC);

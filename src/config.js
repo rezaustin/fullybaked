@@ -33,7 +33,8 @@ export const DEFAULTS = {
   routes: { extra: [], fromSource: [], skip: "^/(signout|logout|signin|auth|api/)", infoStatus: [], userAgent: "link-check" },
   headers: { urls: [] },     // extra live URLs to check headers on (the booted/target app is always checked)
   tests: null,               // { cmd: ["bun", "test"], cwd: "{repo}", env: {} }
-  impeccable: { source: [] },// source dirs (relative to {repo}) for impeccable's static scan
+  impeccable: { source: [] },
+  sourceScan: { scan: true }, // { dirs, bigFileKb } static scan of front-end source; dirs default to impeccable.source or public/src/app…// source dirs (relative to {repo}) for impeccable's static scan
   secrets: { scan: true },   // gitleaks over {repo} when gitleaks is installed
   lighthouse: { paths: ["/"], formFactors: ["mobile", "desktop"] },
   agent: { context: "", docs: [] },
@@ -46,7 +47,7 @@ export async function loadConfig(file) {
   if (!existsSync(path)) throw new Error(`no config at ${path}`);
   const raw = path.endsWith(".json") ? JSON.parse(readFileSync(path, "utf8")) : (await import(path)).default;
   const cfg = { ...DEFAULTS, ...raw };
-  for (const k of ["routes", "headers", "lighthouse", "agent", "impeccable", "secrets"]) cfg[k] = { ...DEFAULTS[k], ...(raw[k] || {}) };
+  for (const k of ["routes", "headers", "lighthouse", "agent", "impeccable", "secrets", "sourceScan"]) cfg[k] = { ...DEFAULTS[k], ...(raw[k] || {}) };
   if (cfg.platform !== "web" && !raw.screens) cfg.screens = { list: [] };   // mobile: just the launch screen
   cfg.file = path;
   cfg.dir = dirname(path);
