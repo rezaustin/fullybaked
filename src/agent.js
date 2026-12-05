@@ -3,9 +3,12 @@
 // findings join the report as their own check.
 //
 // Kept cheap on purpose (measured, see README › Agent review cost):
-//   - a bare headless run: only the Read/Grep tools, no MCP servers, skills or user settings (~6k tokens of overhead,
-//     not ~53k), Sonnet at medium effort by default, a dollar cap
-//   - shrunken JPEG shots of the first theme only (other themes when a finding names them), fingerprinted, so the
+//   - one message, one turn: every shot as an image block plus the guide, findings and copy as text, sent on stdin
+//     (stream-json); no tools, so no file reads and no context re-sent turn after turn
+//   - a bare headless run: no MCP servers, skills or user settings (~6k tokens of overhead, not ~53k), Sonnet at
+//     medium effort by default, a dollar cap
+//   - shrunken JPEG shots of the first theme only (other themes when a finding names them) and the first viewport
+//     only (desktop when a finding names it alone, its shot changed, or every few full reviews), fingerprinted, so the
 //     next run reviews only screens that changed and carries the rest of the findings forward
 //   - only the findings and copy for those screens; a condensed guide instead of ~25k tokens of source guides
 //   - structured output: the agent answers once, in JSON; review.md is rendered here
@@ -15,11 +18,11 @@ import { join, dirname, basename } from "node:path";
 import { homedir } from "node:os";
 import { Check, finish } from "./findings.js";
 import { ROOT } from "./tools.js";
-import { selectShots, shrinkShots, splitCopy, hashText, changedScreens, findingsDigest, renderReview, fitBudget, estimateTokenCount, sliceByTokens } from "./agent-prep.js";
+import { selectShots, pickViewports, buildMessage, streamResult, shrinkShots, splitCopy, hashText, changedScreens, findingsDigest, renderReview, fitBudget, estimateTokenCount, sliceByTokens } from "./agent-prep.js";
 
 const VERCEL = "https://raw.githubusercontent.com/vercel-labs/web-interface-guidelines/main/command.md";
 const slug = s => String(s).replace(/[^\w.-]+/g, "_");   // as src/mobile/run.js names shots
-const PROMPT_VERSION = 3;   // bump when the prompt or schema changes: invalidates the review cache
+const PROMPT_VERSION = 4;   // bump when the prompt or schema changes: invalidates the review cache
 
 export const AGENT_DEFAULTS = {
   model: "sonnet",          // any `claude --model` value; "opus" for the most thorough review
@@ -27,7 +30,8 @@ export const AGENT_DEFAULTS = {
   fallbackModel: null,      // e.g. "haiku": used when the main model is overloaded
   budgetUsd: 3,             // claude --max-budget-usd: the run stops there
   maxInputTokens: 120000,   // estimate before spending; drops shots to fit
-  maxEdge: 1000,            // shots are shrunk so the long edge is at most this (desktop 1280×900 → 1000×703)
+  maxEdge: 800,             // shots are shrunk so the long edge is at most this (desktop 1280×900 → 800×563, phone 393×852 → 369×800)
+  desktopEvery: 4,          // web: viewports after the first (desktop) in every 4th full review, else only where needed
   themes: "first",          // "first" (other themes only where a finding names them) | "all"
   guides: "digest",         // "digest" (vendor/agent-guide.md) | "full" (impeccable + Vercel + reading pass)
   incremental: true,        // review only screens that changed since the cached review; FULLYBAKED_AGENT_FULL=1 forces all
@@ -39,28 +43,35 @@ const SCHEMA = {
   type: "object", additionalProperties: false, required: ["summary", "findings", "falsePositives", "works"],
   properties: {
     summary: { type: "string", description: "three sentences" },
-    findings: { type: "array", maxItems: 12, items: { type: "object", additionalProperties: false, required: ["sev", "kind", "screen", "rule", "text", "evidence"], properties: {
+    findings: { type: "array", items: { type: "object", additionalProperties: false, required: ["sev", "kind", "screen", "rule", "text", "evidence"], properties: {
       sev: { enum: ["fail", "warn", "info"] }, kind: { enum: ["ux", "copy"] },
       screen: { type: "string", description: "screen name, or \"app\" for app-wide" },
       rule: { type: "string", description: "short-kebab-id" }, text: { type: "string", description: "claim, then fix; ≤ 35 words" },
       evidence: { type: "string", description: "a shot file name or a verbatim quote" } } } },
-    falsePositives: { type: "array", maxItems: 8, items: { type: "object", additionalProperties: false, required: ["check", "text", "why"], properties: { check: { type: "string" }, text: { type: "string" }, why: { type: "string" } } } },
-    scores: { type: "array", maxItems: 30, description: "one per reviewed screen, 1-5 each, judged from the shot", items: { type: "object", additionalProperties: false, required: ["screen", "load", "action", "feedback", "consistency", "beauty"], properties: {
+    falsePositives: { type: "array", items: { type: "object", additionalProperties: false, required: ["check", "text", "why"], properties: { check: { type: "string" }, text: { type: "string" }, why: { type: "string" } } } },
+    scores: { type: "array", description: "one per reviewed screen, 1-5 each, judged from the shot", items: { type: "object", additionalProperties: false, required: ["screen", "load", "action", "feedback", "consistency", "beauty"], properties: {
       screen: { type: "string" }, load: { type: "integer" }, action: { type: "integer" }, feedback: { type: "integer" }, consistency: { type: "integer" }, beauty: { type: "integer" }, taste: { type: "integer" } } } },
-    works: { type: "array", maxItems: 5, items: { type: "object", additionalProperties: false, required: ["screen", "text"], properties: { screen: { type: "string" }, text: { type: "string" }, evidence: { type: "string" } } } },
+    works: { type: "array", items: { type: "object", additionalProperties: false, required: ["screen", "text"], properties: { screen: { type: "string" }, text: { type: "string" }, evidence: { type: "string" } } } },
   },
 };
 
-/** The claude -p arguments: a bare, read-only, structured run. */
-export function claudeArgs(claude, prompt, a, dirs) {
-  return [claude, "-p", prompt,
-    "--output-format", "json", "--json-schema", JSON.stringify(SCHEMA),
+/** The schema; with the owner's taste configured, every screen's score must include it. */
+export function schemaFor(taste = []) {
+  if (!taste.length) return SCHEMA;
+  const s = structuredClone(SCHEMA);
+  s.properties.scores.items.required.push("taste");
+  return s;
+}
+
+/** The claude -p arguments: a bare, tool-less, structured run; the message (text and shots) comes on stdin. */
+export function claudeArgs(claude, a) {
+  return [claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+    "--json-schema", JSON.stringify(schemaFor(a.taste || [])),
     "--model", a.model, "--effort", a.effort, ...(a.fallbackModel && a.fallbackModel !== a.model ? ["--fallback-model", a.fallbackModel] : []),
     "--max-budget-usd", String(a.budgetUsd),
-    "--tools", "Read,Grep", "--allowedTools", "Read,Grep",
+    "--tools", "",
     "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--disable-slash-commands", "--setting-sources", "project",
-    "--exclude-dynamic-system-prompt-sections",
-    ...dirs.flatMap(d => ["--add-dir", d])];
+    "--exclude-dynamic-system-prompt-sections"];
 }
 
 export async function agentReview({ OUT, cfg, repo, log }) {
@@ -72,7 +83,7 @@ export async function agentReview({ OUT, cfg, repo, log }) {
   const report = JSON.parse(readFileSync(join(OUT, "report.json"), "utf8"));
   const allFindings = (report.checks || []).flatMap(c => c.findings || []);
 
-  // Guides and the app's own docs, copied in so the agent needs no access to the repo.
+  // Guides and the app's own docs, sent as text in the one message (copies kept in agent/ for reference).
   const imp = join(homedir(), ".claude/skills/impeccable");
   const mobile = cfg.platform === "ios" || cfg.platform === "android";
   const guideFiles = [];
@@ -124,51 +135,67 @@ export async function agentReview({ OUT, cfg, repo, log }) {
     return finishReview({ OUT, cfg, log, j: { summary: cache?.summary || "", findings: carry, scores: cache?.scores || [], falsePositives: cache?.falsePositives || [], works: cache?.works || [] }, line: `no screens changed since ${carriedFrom}; ${carry.length} findings carried, no tokens spent`, usage: null });
   }
 
+  // Desktop (web viewports after the first) only where it adds something, and in full every few full reviews.
+  const valid = cache?.key === key;
+  const desktopDue = mobile || !valid || !cache.sent || (full && (cache.fullsSinceDesktop ?? Infinity) + 1 >= a.desktopEvery);
+  let sel = pickViewports(shots.filter(s => review.includes(s.screen)), { viewports: vps, findings: allFindings, sent: valid ? cache.sent : null, due: desktopDue });
+  const skipped = shots.filter(s => review.includes(s.screen)).length - sel.length;
+
   // Inputs for the screens under review, cut to the token budget.
   const write = (f, t) => { writeFileSync(join(AG, f), t); return t; };
   const textFor = list => findingsDigest(report, list) + "\n" + list.map(s => `=== ${s}\n${copy[s] || ""}`).join("");
-  let sel = shots.filter(s => review.includes(s.screen));
   const fit = fitBudget(sel, estimateTokenCount(guideText + textFor(review)) + 1500, a.maxInputTokens, themes[0]);
   if (fit.dropped.length) log(`… agent review: ${fit.dropped.length} shots left out to stay under ${a.maxInputTokens} tokens (the next run picks them up)`);
   sel = fit.keep;
   review = review.filter(s => sel.some(x => x.screen === s));
-  write("findings.md", findingsDigest(report, review));
-  write("copy.txt", review.map(s => `=== ${s}\n${copy[s] || ""}`).join(""));
+  const findingsMd = write("findings.md", findingsDigest(report, review));
+  const copyTxt = write("copy.txt", review.map(s => `=== ${s}\n${copy[s] || ""}`).join(""));
+  const section = (name, t) => `\n<${name}>\n${t.trim()}\n</${name}>\n`;
 
   const prompt = `You are auditing ${cfg.name}${mobile ? `, a${cfg.platform === "ios" ? "n iOS" : "n Android"} app` : ""}. ${cfg.agent?.context || ""}
-Files (all in ${AG}; read each once, don't list directories):
-- shots/: ${sel.map(s => s.out).join(", ")}
-- copy.txt: every word on those screens
-- findings.md: what the automated checks already found there
-- ${guideFiles.join(", ")}: how to review${docs.length ? `\n- ${docs.join(", ")}: the app's own standards; they win over the guide` : ""}
-${taste.length ? `The owner's taste, which every screen is judged against:\n${taste.map(t => "- " + t).join("\n")}\n` : ""}Review only these screens: ${review.join(", ")}. Look at every shot and read copy.txt end to end. findings.md includes timed task walkthroughs (flows) if the app has them: where a job takes too many taps, say the shorter path.
+Everything is in this message: no files to read.
+- ${sel.length} screenshots, each after a "shot: <file>" line: ${sel.map(s => s.out).join(", ")}
+- <copy>: every word on those screens
+- <findings>: what the automated checks already found there
+- <guide>: how to review${docs.length ? `\n- <docs>: the app's own standards; they win over the guide` : ""}
+${taste.length ? `The owner's taste, which every screen is judged against:\n${taste.map(t => "- " + t).join("\n")}\n` : ""}Review only these screens: ${review.join(", ")}. Look at every shot and read <copy> end to end. <findings> includes timed task walkthroughs (flows) if the app has them: where a job takes too many taps, say the shorter path.
 Return the JSON only:
-- findings: the problems a real user would feel, most important first, at most 12. kind "copy" for the reading pass (placeholder copy, contradictions, naming drift, dead-end empty states). Each: claim then concrete fix in ≤ 35 words; evidence = a shot file name or a verbatim quote of ≤ 12 words. Skip anything findings.md already lists.
-- falsePositives: findings.md lines that are wrong, and why.
+- findings: the problems a real user would feel, most important first, at most 12. kind "copy" for the reading pass (placeholder copy, contradictions, naming drift, dead-end empty states). Each: claim then concrete fix in ≤ 35 words; evidence = a shot file name or a verbatim quote of ≤ 12 words. Skip anything <findings> already lists.
+- falsePositives: <findings> lines that are wrong, and why.
 - scores: per screen, 1–5 for cognitive load (5 = calm), clarity of the main action, feedback, consistency, beauty${taste.length ? " and fit with the owner's taste (taste)" : ""}; score what the shot shows.
 - works: up to 5 things that work, with evidence.
 - summary: three sentences.
 No preamble, no restating, no hedging. Every finding needs evidence.`;
+  const text = prompt + section("guide", guideFiles.map(f => readFileSync(join(AG, f), "utf8")).join("\n\n"))
+    + (docs.length ? section("docs", docs.map(f => `# ${f}\n` + readFileSync(join(AG, f), "utf8")).join("\n\n")) : "")
+    + section("findings", findingsMd) + section("copy", copyTxt);
+  const message = JSON.stringify(buildMessage(text, sel, s => readFileSync(join(SH, s.out)))) + "\n";
 
-  log(`… agent review (claude -p, ${a.model}): ${review.length} screens${carry.length ? `, ${carry.length} findings carried` : ""}, ~${Math.round(fit.tokens / 1000)}k tokens in`);
-  const dirs = [AG, ...(a.guides === "full" && existsSync(imp) ? [imp] : [])];
-  const r = Bun.spawnSync(claudeArgs(claude, prompt, a, dirs), { cwd: AG, stdout: "pipe", stderr: "pipe" });
-  let res; try { res = JSON.parse(r.stdout.toString()); } catch { log(`! agent review failed: ${(r.stderr.toString() || r.stdout.toString()).trim().slice(0, 200)}`); return null; }
+  log(`… agent review (claude -p, ${a.model}): ${review.length} screens, ${sel.length} shots${skipped ? ` (${skipped} desktop shots not needed)` : ""}${carry.length ? `, ${carry.length} findings carried` : ""}, ~${Math.round(fit.tokens / 1000)}k tokens in`);
+  const r = Bun.spawnSync(claudeArgs(claude, a), { cwd: AG, stdin: Buffer.from(message), stdout: "pipe", stderr: "pipe",
+    // One call, nothing re-read and runs a week apart: a cache write would only add 25% to the input price.
+    env: { ...process.env, DISABLE_PROMPT_CACHING: "1" } });
+  const res = streamResult(r.stdout.toString());
+  if (!res) { log(`! agent review failed: ${(r.stderr.toString() || r.stdout.toString()).trim().slice(0, 200)}`); return null; }
   const j = res.structured_output;
   if (res.is_error || !j) { log(`! agent review failed: ${res.subtype || "no structured output"} ${String(res.result || "").slice(0, 160)}`); return null; }
 
   const stamp = basename(OUT);
-  const usage = { model: a.model, screens: review.length, carried: carry.length, turns: res.num_turns, ms: res.duration_ms, costUsd: res.total_cost_usd,
+  const usage = { model: a.model, screens: review.length, shots: sel.length, carried: carry.length, turns: res.num_turns, ms: res.duration_ms, costUsd: res.total_cost_usd,
     input: (res.usage?.input_tokens || 0) + (res.usage?.cache_creation_input_tokens || 0) + (res.usage?.cache_read_input_tokens || 0), output: res.usage?.output_tokens || 0, estimate: fit.tokens };
   try { appendFileSync(join(dirname(OUT), "agent-usage.jsonl"), JSON.stringify({ stamp, ...usage }) + "\n"); } catch {}
 
-  const fresh = (j.findings || []).map(f => ({ ...f, screen: f.screen || "app" }));
+  // The caps live here, not in the schema: a schema miss (13 findings) costs a whole second call to fix.
+  const fresh = (j.findings || []).slice(0, 12).map(f => ({ ...f, screen: f.screen || "app" }));
+  j.falsePositives = (j.falsePositives || []).slice(0, 8); j.works = (j.works || []).slice(0, 5);
   const keptScores = (cache?.key === key ? cache.scores || [] : []).filter(x => now[x.screen] && !review.includes(x.screen));
   const merged = { summary: j.summary, findings: [...fresh, ...carry], scores: [...(j.scores || []), ...keptScores], falsePositives: j.falsePositives || [], works: j.works || [] };
-  const screens = { ...(cache?.key === key ? cache.screens : {}) };
+  const screens = { ...(valid ? cache.screens : {}) }, sent = { ...(valid ? cache.sent : {}) };
   for (const s of review) screens[s] = now[s];
-  writeFileSync(cacheFile, JSON.stringify({ key, stamp, full: full ? new Date().toISOString() : cache?.full, screens, ...merged }, null, 1));
-  const line = `${review.length} screens reviewed${carry.length ? `, ${carry.length} findings carried` : ""} · ${Math.round(usage.input / 1000)}k in / ${(usage.output / 1000).toFixed(1)}k out tokens · $${(usage.costUsd || 0).toFixed(2)} · ${a.model}`;
+  for (const s of sel) sent[s.out] = s.hash;
+  const fullsSinceDesktop = desktopDue ? 0 : (cache?.fullsSinceDesktop ?? 0) + (full ? 1 : 0);
+  writeFileSync(cacheFile, JSON.stringify({ key, stamp, full: full ? new Date().toISOString() : cache?.full, fullsSinceDesktop, screens, sent, ...merged }, null, 1));
+  const line = `${review.length} screens, ${sel.length} shots reviewed${carry.length ? `, ${carry.length} findings carried` : ""} · ${Math.round(usage.input / 1000)}k in / ${(usage.output / 1000).toFixed(1)}k out tokens · $${(usage.costUsd || 0).toFixed(2)} · ${a.model}`;
   log(`… agent review: ${line}`);
   return finishReview({ OUT, cfg, log, j: merged, line, usage });
 }
