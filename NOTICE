@@ -10,6 +10,14 @@ This repository contains code copied from, or derived from, the following works.
    Excerpted: vendor/ux-ui-audit/READING-PASS.md (sections of SKILL.md).
    Full licence text: vendor/ux-ui-audit/LICENSE.
 
+2. tokenx — https://github.com/johannschopplich/tokenx (v2.2.2)
+   Copyright (c) 2023-PRESENT Johann Schopplich. MIT License.
+   Copied verbatim: vendor/tokenx/index.js (dist/index.mjs). Full licence text: vendor/tokenx/LICENSE.
+
+3. vendor/agent-guide.md — a short review guide written for this toolkit, paraphrasing impeccable's audit and
+   critique references (Apache-2.0), Vercel's web interface guidelines (MIT) and ux-ui-audit's reading pass (MIT).
+   No text copied verbatim.
+
 Used as external tools, not copied (each keeps its own licence):
    axe-core (MPL-2.0) — installed at a pinned version into ~/.cache/rez-audit and injected into pages unmodified.
    Lighthouse (Apache-2.0) — installed at a pinned version into ~/.cache/rez-audit and run as a CLI.
@@ -19,4 +27,4 @@ Used as external tools, not copied (each keeps its own licence):
      (src/mobile/idb-scan.py imports it; no idb code is copied).
    Android SDK platform-tools (Apache-2.0) — adb and uiautomator, run as CLIs.
    Xcode simctl (Apple) — run as a CLI.
-   Vercel web-interface-guidelines (MIT) — fetched at run time for the agent review, not stored in this repo.
+   Vercel web-interface-guidelines (MIT) — fetched at run time for the agent review with agent.guides: "full", not stored in this repo.
